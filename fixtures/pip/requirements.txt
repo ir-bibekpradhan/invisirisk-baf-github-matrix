@@ -1,2 +1,9 @@
-requests==2.32.3
-urllib3==2.2.3
+# Current utility packages
+click==8.1.8
+httpx==0.28.1
+pydantic==2.10.4
+python-dateutil==2.9.0.post0
+
+# Intentionally vulnerable historical versions for BAF detection tests
+requests==2.19.1
+urllib3==1.23

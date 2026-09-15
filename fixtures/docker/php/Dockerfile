@@ -1,8 +1,8 @@
-FROM composer:2.8.4 AS build
+FROM composer:2.10.3 AS build
 WORKDIR /app
 COPY fixtures/composer/composer.json ./
 ARG PSE_PROXY
-RUN composer install --no-interaction --no-scripts --prefer-dist
+RUN composer install --no-interaction --no-scripts --prefer-dist --no-security-blocking
 
 FROM php:8.3.14-cli-bookworm
 WORKDIR /app

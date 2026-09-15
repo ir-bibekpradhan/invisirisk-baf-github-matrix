@@ -2,5 +2,10 @@ plugins { id 'java' }
 repositories { mavenCentral() }
 dependencies {
   implementation 'org.apache.commons:commons-lang3:3.14.0'
+  implementation 'com.fasterxml.jackson.core:jackson-databind:2.16.1'
   implementation 'com.google.guava:guava:33.0.0-jre'
+  implementation 'org.slf4j:slf4j-api:2.0.16'
+  // Intentionally vulnerable historical versions for BAF detection tests
+  implementation 'org.apache.logging.log4j:log4j-core:2.14.1'
+  implementation 'commons-collections:commons-collections:3.2.1'
 }

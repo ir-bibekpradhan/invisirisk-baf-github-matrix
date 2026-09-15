@@ -51,6 +51,12 @@ Node/NPM, Python/pip, Ruby/Bundler, Java/Maven, .NET/NuGet, Go modules, Rust/Car
 - image save/load artifact round trip
 - Alpine, Debian, Ubuntu and Rocky Linux base images
 
+## Intentionally vulnerable packages
+
+The fixtures now mix current utility dependencies with exact historical versions that have published OSV records. This allows one run to test package capture and vulnerability mapping, not only successful installation.
+
+See [`fixtures/INTENTIONALLY-VULNERABLE.md`](fixtures/INTENTIONALLY-VULNERABLE.md) for the package/version inventory, example advisories and expected behavior. These packages are test-only and must never be copied into a production application.
+
 ## What this first version proves
 
 It proves that every workload can execute while BAF is enabled. The pinned PSE action automatically flushes each job's captured dependency data and terminal job status to the stage IR portal from its guaranteed post phase.
@@ -79,4 +85,4 @@ docker-node-multiarch-amd64-arm64
 os-rocky-docker-amd64
 ```
 
-The final `workflow-summary` job always runs and sends terminal job status through the PSE action. Review the matching workflow/build in the stage IR portal after completion.
+The final `workflow-summary` job always reports the aggregate result. Each variation's own PSE post phase sends its dependency data and terminal job status to IR. Review the matching workflow/build in the stage IR portal after completion.

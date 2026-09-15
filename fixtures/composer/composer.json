@@ -1,12 +1,19 @@
 {
   "name": "invisirisk/baf-fixture-composer",
-  "description": "Composer dependency fixture for BAF",
+  "description": "Mixed current and intentionally vulnerable dependencies for BAF testing",
   "type": "project",
   "require": {
-    "monolog/monolog": "3.8.1"
+    "monolog/monolog": "3.8.1",
+    "psr/log": "3.0.2",
+    "ramsey/uuid": "4.7.6",
+    "symfony/console": "7.2.0",
+    "guzzlehttp/guzzle": "7.9.2"
   },
   "config": {
     "allow-plugins": {},
-    "sort-packages": true
+    "sort-packages": true,
+    "audit": {
+      "block-insecure": false
+    }
   }
 }

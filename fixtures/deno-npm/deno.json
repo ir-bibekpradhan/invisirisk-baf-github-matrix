@@ -2,7 +2,13 @@
   "name": "baf-fixture-deno-npm",
   "version": "1.0.0",
   "imports": {
-    "lodash": "npm:lodash@4.17.21",
+    "axios": "npm:axios@1.7.9",
+    "chalk": "npm:chalk@5.4.1",
+    "dayjs": "npm:dayjs@1.11.13",
+    "lodash": "npm:lodash@4.17.11",
+    "minimist": "npm:minimist@0.0.8",
+    "semver": "npm:semver@7.6.3",
+    "uuid": "npm:uuid@11.0.3",
     "zod": "npm:zod@3.24.1"
   }
 }

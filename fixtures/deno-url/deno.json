@@ -2,6 +2,9 @@
   "name": "baf-fixture-deno-url",
   "version": "1.0.0",
   "imports": {
-    "colors": "https://deno.land/std@0.224.0/fmt/colors.ts"
+    "colors": "https://deno.land/std@0.224.0/fmt/colors.ts",
+    "path": "https://deno.land/std@0.224.0/path/mod.ts",
+    "lodash-vulnerable": "npm:lodash@4.17.11",
+    "minimist-vulnerable": "npm:minimist@0.0.8"
   }
 }

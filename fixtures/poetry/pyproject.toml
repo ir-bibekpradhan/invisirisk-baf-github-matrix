@@ -1,14 +1,19 @@
 [tool.poetry]
 name = "baf-fixture-poetry"
 version = "1.0.0"
-description = "Deterministic direct dependencies for BAF traffic observation"
+description = "Mixed current and intentionally vulnerable dependencies for BAF testing"
 authors = ["InvisiRisk QA"]
 package-mode = false
 
 [tool.poetry.dependencies]
 python = "^3.12"
+click = "8.1.8"
 httpx = "0.28.1"
 pydantic = "2.10.4"
+python-dateutil = "2.9.0.post0"
+# Intentionally vulnerable historical versions
+requests = "2.19.1"
+urllib3 = "1.23"
 
 [build-system]
 requires = ["poetry-core==1.9.1"]
