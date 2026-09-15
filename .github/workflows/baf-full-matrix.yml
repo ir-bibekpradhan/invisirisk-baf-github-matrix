@@ -26,7 +26,6 @@ env:
   DOCKER_BUILDKIT: "1"
   # PSE must never proxy its own stage control-plane traffic.
   NO_PROXY: app.stage.invisirisk.com,app.invisirisk.com,localhost,127.0.0.1
-  no_proxy: app.stage.invisirisk.com,app.invisirisk.com,localhost,127.0.0.1
 
 jobs:
   preflight:
