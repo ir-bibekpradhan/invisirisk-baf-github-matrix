@@ -24,6 +24,9 @@ env:
   # OCI index digest resolved from baf-buildkit:latest on 2026-09-15.
   BAF_FRONTEND: public.ecr.aws/w3c0c0n7/invisirisk/baf-buildkit@sha256:7e3e051a0e9e26b09043b421742f33b83ffaa0cf4f47a957152b6e17571a2249
   DOCKER_BUILDKIT: "1"
+  # PSE must never proxy its own stage control-plane traffic.
+  NO_PROXY: app.stage.invisirisk.com,app.invisirisk.com,localhost,127.0.0.1
+  no_proxy: app.stage.invisirisk.com,app.invisirisk.com,localhost,127.0.0.1
 
 jobs:
   preflight:
@@ -60,7 +63,7 @@ jobs:
     timeout-minutes: 25
     strategy:
       fail-fast: false
-      max-parallel: 6
+      max-parallel: 2
       matrix:
         include:
           - id: native-npm-ubuntu-amd64
@@ -90,7 +93,7 @@ jobs:
           - id: native-uv-ubuntu-amd64
             runtime: uv
             path: fixtures/uv
-            command: uv pip install --system --no-deps -r requirements.txt && uv pip list --system
+            command: uv pip install --native-tls --system --no-deps -r requirements.txt && uv pip list --system
           - id: native-deno-jsr-ubuntu-amd64
             runtime: deno
             path: fixtures/deno-jsr
@@ -148,7 +151,7 @@ jobs:
       - name: Prepare pnpm 9.15.9
         if: matrix.runtime == 'pnpm'
         shell: bash
-        run: corepack enable && corepack prepare pnpm@9.15.9 --activate
+        run: npm install --global pnpm@9.15.9 --ignore-scripts --no-audit --no-fund
 
       - name: Prepare Yarn 4.6.0
         if: matrix.runtime == 'yarn'
@@ -246,6 +249,23 @@ jobs:
           collect_dependencies: "true"
           collect_job_status: "true"
           debug: ${{ inputs.debug }}
+      - name: Validate BAF readiness
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -z "${PSE_PROXY_IP:-}" ]]; then
+            echo "::error::PSE action completed without PSE_PROXY_IP."
+            exit 1
+          fi
+          if [[ -z "${PSE_CA_CERT_PATH:-}" || ! -f "${PSE_CA_CERT_PATH}" ]]; then
+            echo "::error::PSE action completed without a readable PSE CA certificate."
+            exit 1
+          fi
+          # The downloaded bootstrap currently exports a production-only bypass.
+          # Restore stage explicitly so policy and /end calls cannot loop through PSE.
+          bypass="app.stage.invisirisk.com,app.invisirisk.com,localhost,127.0.0.1"
+          echo "NO_PROXY=${bypass}" >> "${GITHUB_ENV}"
+          echo "no_proxy=${bypass}" >> "${GITHUB_ENV}"
 
       - name: Execute ${{ matrix.id }}
         working-directory: ${{ matrix.path }}
@@ -257,7 +277,8 @@ jobs:
   # ---------------------------------------------------------------------------
   native-arm64:
     name: native-npm-ubuntu-arm64
-    needs: preflight
+    needs: [preflight, native]
+    if: ${{ always() && needs.preflight.result == 'success' }}
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 25
     steps:
@@ -276,6 +297,23 @@ jobs:
           collect_dependencies: "true"
           collect_job_status: "true"
           debug: ${{ inputs.debug }}
+      - name: Validate BAF readiness
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -z "${PSE_PROXY_IP:-}" ]]; then
+            echo "::error::PSE action completed without PSE_PROXY_IP."
+            exit 1
+          fi
+          if [[ -z "${PSE_CA_CERT_PATH:-}" || ! -f "${PSE_CA_CERT_PATH}" ]]; then
+            echo "::error::PSE action completed without a readable PSE CA certificate."
+            exit 1
+          fi
+          # The downloaded bootstrap currently exports a production-only bypass.
+          # Restore stage explicitly so policy and /end calls cannot loop through PSE.
+          bypass="app.stage.invisirisk.com,app.invisirisk.com,localhost,127.0.0.1"
+          echo "NO_PROXY=${bypass}" >> "${GITHUB_ENV}"
+          echo "no_proxy=${bypass}" >> "${GITHUB_ENV}"
       - name: Install NPM dependencies on ARM64
         working-directory: fixtures/npm
         run: npm ci --ignore-scripts --no-audit --no-fund && npm ls --all
@@ -286,7 +324,8 @@ jobs:
   # ---------------------------------------------------------------------------
   native-fedora:
     name: native-npm-fedora-amd64
-    needs: preflight
+    needs: [preflight, native]
+    if: ${{ always() && needs.preflight.result == 'success' }}
     runs-on: ubuntu-latest
     container: fedora:41
     timeout-minutes: 25
@@ -305,6 +344,23 @@ jobs:
           collect_dependencies: "true"
           collect_job_status: "true"
           debug: ${{ inputs.debug }}
+      - name: Validate BAF readiness
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -z "${PSE_PROXY_IP:-}" ]]; then
+            echo "::error::PSE action completed without PSE_PROXY_IP."
+            exit 1
+          fi
+          if [[ -z "${PSE_CA_CERT_PATH:-}" || ! -f "${PSE_CA_CERT_PATH}" ]]; then
+            echo "::error::PSE action completed without a readable PSE CA certificate."
+            exit 1
+          fi
+          # The downloaded bootstrap currently exports a production-only bypass.
+          # Restore stage explicitly so policy and /end calls cannot loop through PSE.
+          bypass="app.stage.invisirisk.com,app.invisirisk.com,localhost,127.0.0.1"
+          echo "NO_PROXY=${bypass}" >> "${GITHUB_ENV}"
+          echo "no_proxy=${bypass}" >> "${GITHUB_ENV}"
       - name: Install NPM dependencies inside Fedora
         working-directory: fixtures/npm
         run: npm ci --ignore-scripts --no-audit --no-fund && npm ls --all
@@ -315,12 +371,13 @@ jobs:
   # ---------------------------------------------------------------------------
   docker-ecosystems:
     name: ${{ matrix.id }}
-    needs: preflight
+    needs: [preflight, native-arm64, native-fedora]
+    if: ${{ always() && needs.preflight.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 35
     strategy:
       fail-fast: false
-      max-parallel: 4
+      max-parallel: 2
       matrix:
         include:
           - id: docker-node-single-debian-amd64
@@ -357,6 +414,23 @@ jobs:
           collect_dependencies: "false"
           collect_job_status: "true"
           debug: ${{ inputs.debug }}
+      - name: Validate BAF readiness
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -z "${PSE_PROXY_IP:-}" ]]; then
+            echo "::error::PSE action completed without PSE_PROXY_IP."
+            exit 1
+          fi
+          if [[ -z "${PSE_CA_CERT_PATH:-}" || ! -f "${PSE_CA_CERT_PATH}" ]]; then
+            echo "::error::PSE action completed without a readable PSE CA certificate."
+            exit 1
+          fi
+          # The downloaded bootstrap currently exports a production-only bypass.
+          # Restore stage explicitly so policy and /end calls cannot loop through PSE.
+          bypass="app.stage.invisirisk.com,app.invisirisk.com,localhost,127.0.0.1"
+          echo "NO_PROXY=${bypass}" >> "${GITHUB_ENV}"
+          echo "no_proxy=${bypass}" >> "${GITHUB_ENV}"
       - name: Build through BAF BuildKit frontend
         shell: bash
         run: |
@@ -377,7 +451,8 @@ jobs:
   # ---------------------------------------------------------------------------
   docker-buildx-action:
     name: docker-build-push-action-node-amd64
-    needs: preflight
+    needs: [preflight, docker-ecosystems]
+    if: ${{ always() && needs.preflight.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 35
     steps:
@@ -397,6 +472,23 @@ jobs:
           collect_dependencies: "false"
           collect_job_status: "true"
           debug: ${{ inputs.debug }}
+      - name: Validate BAF readiness
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -z "${PSE_PROXY_IP:-}" ]]; then
+            echo "::error::PSE action completed without PSE_PROXY_IP."
+            exit 1
+          fi
+          if [[ -z "${PSE_CA_CERT_PATH:-}" || ! -f "${PSE_CA_CERT_PATH}" ]]; then
+            echo "::error::PSE action completed without a readable PSE CA certificate."
+            exit 1
+          fi
+          # The downloaded bootstrap currently exports a production-only bypass.
+          # Restore stage explicitly so policy and /end calls cannot loop through PSE.
+          bypass="app.stage.invisirisk.com,app.invisirisk.com,localhost,127.0.0.1"
+          echo "NO_PROXY=${bypass}" >> "${GITHUB_ENV}"
+          echo "no_proxy=${bypass}" >> "${GITHUB_ENV}"
       - name: Export normalized proxy URL
         run: echo "PSE_PROXY_URL=${PSE_PROXY:-http://${PSE_PROXY_IP}:3128}" >> "$GITHUB_ENV"
       - name: Build and load image
@@ -420,7 +512,8 @@ jobs:
   # ---------------------------------------------------------------------------
   docker-cache:
     name: docker-buildkit-cache-cold-warm-amd64
-    needs: preflight
+    needs: [preflight, docker-ecosystems]
+    if: ${{ always() && needs.preflight.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 40
     steps:
@@ -440,6 +533,23 @@ jobs:
           collect_dependencies: "false"
           collect_job_status: "true"
           debug: ${{ inputs.debug }}
+      - name: Validate BAF readiness
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -z "${PSE_PROXY_IP:-}" ]]; then
+            echo "::error::PSE action completed without PSE_PROXY_IP."
+            exit 1
+          fi
+          if [[ -z "${PSE_CA_CERT_PATH:-}" || ! -f "${PSE_CA_CERT_PATH}" ]]; then
+            echo "::error::PSE action completed without a readable PSE CA certificate."
+            exit 1
+          fi
+          # The downloaded bootstrap currently exports a production-only bypass.
+          # Restore stage explicitly so policy and /end calls cannot loop through PSE.
+          bypass="app.stage.invisirisk.com,app.invisirisk.com,localhost,127.0.0.1"
+          echo "NO_PROXY=${bypass}" >> "${GITHUB_ENV}"
+          echo "no_proxy=${bypass}" >> "${GITHUB_ENV}"
       - name: Cold cache build
         shell: bash
         run: |
@@ -470,7 +580,8 @@ jobs:
   # ---------------------------------------------------------------------------
   docker-compose:
     name: docker-compose-node-python-amd64
-    needs: preflight
+    needs: [preflight, docker-buildx-action, docker-cache]
+    if: ${{ always() && needs.preflight.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 40
     steps:
@@ -489,6 +600,23 @@ jobs:
           collect_dependencies: "false"
           collect_job_status: "true"
           debug: ${{ inputs.debug }}
+      - name: Validate BAF readiness
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -z "${PSE_PROXY_IP:-}" ]]; then
+            echo "::error::PSE action completed without PSE_PROXY_IP."
+            exit 1
+          fi
+          if [[ -z "${PSE_CA_CERT_PATH:-}" || ! -f "${PSE_CA_CERT_PATH}" ]]; then
+            echo "::error::PSE action completed without a readable PSE CA certificate."
+            exit 1
+          fi
+          # The downloaded bootstrap currently exports a production-only bypass.
+          # Restore stage explicitly so policy and /end calls cannot loop through PSE.
+          bypass="app.stage.invisirisk.com,app.invisirisk.com,localhost,127.0.0.1"
+          echo "NO_PROXY=${bypass}" >> "${GITHUB_ENV}"
+          echo "no_proxy=${bypass}" >> "${GITHUB_ENV}"
       - name: Build both Compose services
         shell: bash
         run: |
@@ -509,7 +637,8 @@ jobs:
   # ---------------------------------------------------------------------------
   docker-multiarch:
     name: docker-node-multiarch-amd64-arm64
-    needs: preflight
+    needs: [preflight, docker-buildx-action, docker-cache]
+    if: ${{ always() && needs.preflight.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -530,6 +659,23 @@ jobs:
           collect_dependencies: "false"
           collect_job_status: "true"
           debug: ${{ inputs.debug }}
+      - name: Validate BAF readiness
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -z "${PSE_PROXY_IP:-}" ]]; then
+            echo "::error::PSE action completed without PSE_PROXY_IP."
+            exit 1
+          fi
+          if [[ -z "${PSE_CA_CERT_PATH:-}" || ! -f "${PSE_CA_CERT_PATH}" ]]; then
+            echo "::error::PSE action completed without a readable PSE CA certificate."
+            exit 1
+          fi
+          # The downloaded bootstrap currently exports a production-only bypass.
+          # Restore stage explicitly so policy and /end calls cannot loop through PSE.
+          bypass="app.stage.invisirisk.com,app.invisirisk.com,localhost,127.0.0.1"
+          echo "NO_PROXY=${bypass}" >> "${GITHUB_ENV}"
+          echo "no_proxy=${bypass}" >> "${GITHUB_ENV}"
       - name: Build AMD64 and ARM64 OCI image
         shell: bash
         run: |
@@ -549,7 +695,8 @@ jobs:
   # ---------------------------------------------------------------------------
   docker-build-args:
     name: docker-build-args-environment-amd64
-    needs: preflight
+    needs: [preflight, docker-compose, docker-multiarch]
+    if: ${{ always() && needs.preflight.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 35
     steps:
@@ -568,6 +715,23 @@ jobs:
           collect_dependencies: "false"
           collect_job_status: "true"
           debug: ${{ inputs.debug }}
+      - name: Validate BAF readiness
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -z "${PSE_PROXY_IP:-}" ]]; then
+            echo "::error::PSE action completed without PSE_PROXY_IP."
+            exit 1
+          fi
+          if [[ -z "${PSE_CA_CERT_PATH:-}" || ! -f "${PSE_CA_CERT_PATH}" ]]; then
+            echo "::error::PSE action completed without a readable PSE CA certificate."
+            exit 1
+          fi
+          # The downloaded bootstrap currently exports a production-only bypass.
+          # Restore stage explicitly so policy and /end calls cannot loop through PSE.
+          bypass="app.stage.invisirisk.com,app.invisirisk.com,localhost,127.0.0.1"
+          echo "NO_PROXY=${bypass}" >> "${GITHUB_ENV}"
+          echo "no_proxy=${bypass}" >> "${GITHUB_ENV}"
       - name: Build with application and BAF arguments
         shell: bash
         run: |
@@ -586,7 +750,8 @@ jobs:
   # ---------------------------------------------------------------------------
   docker-image-artifact:
     name: docker-image-artifact-roundtrip-amd64
-    needs: preflight
+    needs: [preflight, docker-compose, docker-multiarch]
+    if: ${{ always() && needs.preflight.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 35
     steps:
@@ -605,6 +770,23 @@ jobs:
           collect_dependencies: "false"
           collect_job_status: "true"
           debug: ${{ inputs.debug }}
+      - name: Validate BAF readiness
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -z "${PSE_PROXY_IP:-}" ]]; then
+            echo "::error::PSE action completed without PSE_PROXY_IP."
+            exit 1
+          fi
+          if [[ -z "${PSE_CA_CERT_PATH:-}" || ! -f "${PSE_CA_CERT_PATH}" ]]; then
+            echo "::error::PSE action completed without a readable PSE CA certificate."
+            exit 1
+          fi
+          # The downloaded bootstrap currently exports a production-only bypass.
+          # Restore stage explicitly so policy and /end calls cannot loop through PSE.
+          bypass="app.stage.invisirisk.com,app.invisirisk.com,localhost,127.0.0.1"
+          echo "NO_PROXY=${bypass}" >> "${GITHUB_ENV}"
+          echo "no_proxy=${bypass}" >> "${GITHUB_ENV}"
       - name: Build and export image
         shell: bash
         run: |
@@ -625,12 +807,13 @@ jobs:
   # ---------------------------------------------------------------------------
   docker-os:
     name: ${{ matrix.id }}
-    needs: preflight
+    needs: [preflight, docker-build-args, docker-image-artifact]
+    if: ${{ always() && needs.preflight.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 35
     strategy:
       fail-fast: false
-      max-parallel: 4
+      max-parallel: 2
       matrix:
         include:
           - id: os-alpine-docker-amd64
@@ -657,6 +840,23 @@ jobs:
           collect_dependencies: "false"
           collect_job_status: "true"
           debug: ${{ inputs.debug }}
+      - name: Validate BAF readiness
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -z "${PSE_PROXY_IP:-}" ]]; then
+            echo "::error::PSE action completed without PSE_PROXY_IP."
+            exit 1
+          fi
+          if [[ -z "${PSE_CA_CERT_PATH:-}" || ! -f "${PSE_CA_CERT_PATH}" ]]; then
+            echo "::error::PSE action completed without a readable PSE CA certificate."
+            exit 1
+          fi
+          # The downloaded bootstrap currently exports a production-only bypass.
+          # Restore stage explicitly so policy and /end calls cannot loop through PSE.
+          bypass="app.stage.invisirisk.com,app.invisirisk.com,localhost,127.0.0.1"
+          echo "NO_PROXY=${bypass}" >> "${GITHUB_ENV}"
+          echo "no_proxy=${bypass}" >> "${GITHUB_ENV}"
       - name: Build ${{ matrix.base }} package-manager canary
         shell: bash
         run: |
