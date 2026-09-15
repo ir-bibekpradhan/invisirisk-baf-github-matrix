@@ -1,0 +1,10 @@
+{
+  "name": "baf-fixture-pnpm",
+  "version": "1.0.0",
+  "private": true,
+  "packageManager": "pnpm@9.15.9",
+  "dependencies": {
+    "dayjs": "1.11.13",
+    "zod": "3.24.1"
+  }
+}

@@ -1,0 +1,14 @@
+**/.yarn/
+**/node_modules/
+**/.venv/
+**/vendor/
+**/target/
+**/bin/
+**/obj/
+**/.gradle/
+**/.dart_tool/
+**/dist/
+**/__pycache__/
+*.tar
+*.oci
+.env

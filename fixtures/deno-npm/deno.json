@@ -1,0 +1,8 @@
+{
+  "name": "baf-fixture-deno-npm",
+  "version": "1.0.0",
+  "imports": {
+    "lodash": "npm:lodash@4.17.21",
+    "zod": "npm:zod@3.24.1"
+  }
+}

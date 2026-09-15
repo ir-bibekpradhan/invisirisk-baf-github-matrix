@@ -1,0 +1,8 @@
+{
+  "name": "@baf/pkg-api",
+  "version": "1.0.0",
+  "imports": {
+    "@baf/pkg-core": "../pkg-core/mod.ts",
+    "zod": "npm:zod@3.24.1"
+  }
+}

@@ -1,0 +1,718 @@
+name: InvisiRisk BAF - Full GitHub Matrix
+
+on:
+  workflow_dispatch:
+    inputs:
+      debug:
+        description: Enable verbose PSE diagnostics
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  actions: read
+  checks: write
+
+concurrency:
+  group: baf-full-matrix
+  cancel-in-progress: false
+
+env:
+  # This suite is intentionally stage-only. The preflight job rejects any change.
+  IR_API_URL: https://app.stage.invisirisk.com
+  # OCI index digest resolved from baf-buildkit:latest on 2026-09-15.
+  BAF_FRONTEND: public.ecr.aws/w3c0c0n7/invisirisk/baf-buildkit@sha256:7e3e051a0e9e26b09043b421742f33b83ffaa0cf4f47a957152b6e17571a2249
+  DOCKER_BUILDKIT: "1"
+
+jobs:
+  preflight:
+    name: Validate stage-only configuration
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Reject unsafe configuration
+        shell: bash
+        env:
+          IR_API_KEY: ${{ secrets.IR_API_KEY }}
+        run: |
+          set -euo pipefail
+          if [[ "${IR_API_URL}" != "https://app.stage.invisirisk.com" ]]; then
+            echo "::error::This conformance suite may only target IR stage."
+            exit 1
+          fi
+          if [[ -z "${IR_API_KEY}" ]]; then
+            echo "::error::Add IR_API_KEY under Settings > Secrets and variables > Actions."
+            exit 1
+          fi
+          echo "Stage endpoint and secret presence validated."
+
+  # ---------------------------------------------------------------------------
+  # Native package managers - one isolated matrix entry equals one GitHub job.
+  # Toolchain setup happens before PSE so only application dependency traffic is
+  # attributed to the scenario. PSE's built-in post action flushes data and job
+  # status with post-if: always().
+  # ---------------------------------------------------------------------------
+  native:
+    name: ${{ matrix.id }}
+    needs: preflight
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      max-parallel: 6
+      matrix:
+        include:
+          - id: native-npm-ubuntu-amd64
+            runtime: node
+            path: fixtures/npm
+            command: npm ci --ignore-scripts --no-audit --no-fund && npm ls --all
+          - id: native-pnpm-ubuntu-amd64
+            runtime: pnpm
+            path: fixtures/pnpm
+            command: pnpm install --ignore-scripts --frozen-lockfile && pnpm list --depth Infinity
+          - id: native-yarn-ubuntu-amd64
+            runtime: yarn
+            path: fixtures/yarn
+            command: YARN_NODE_LINKER=node-modules yarn install --immutable --mode=skip-build && yarn why chalk
+          - id: native-bun-ubuntu-amd64
+            runtime: bun
+            path: fixtures/bun
+            command: bun install --ignore-scripts && bun pm ls
+          - id: native-pip-ubuntu-amd64
+            runtime: python
+            path: fixtures/pip
+            command: python -m pip install --no-deps -r requirements.txt && python -m pip list
+          - id: native-poetry-ubuntu-amd64
+            runtime: poetry
+            path: fixtures/poetry
+            command: poetry lock --no-interaction && poetry install --no-root --no-interaction && poetry show
+          - id: native-uv-ubuntu-amd64
+            runtime: uv
+            path: fixtures/uv
+            command: uv pip install --system --no-deps -r requirements.txt && uv pip list --system
+          - id: native-deno-jsr-ubuntu-amd64
+            runtime: deno
+            path: fixtures/deno-jsr
+            command: deno install && deno run main.ts
+          - id: native-deno-npm-ubuntu-amd64
+            runtime: deno
+            path: fixtures/deno-npm
+            command: deno install && deno run main.ts
+          - id: native-deno-url-ubuntu-amd64
+            runtime: deno
+            path: fixtures/deno-url
+            command: deno cache --reload main.ts && deno run main.ts
+          - id: native-deno-workspace-ubuntu-amd64
+            runtime: deno
+            path: fixtures/deno-workspace
+            command: deno install && deno run pkg-api/main.ts
+          - id: native-bundler-ubuntu-amd64
+            runtime: ruby
+            path: fixtures/bundler
+            command: bundle install --jobs 4 --retry 3 && bundle list
+          - id: native-maven-ubuntu-amd64
+            runtime: maven
+            path: fixtures/maven
+            command: mvn -B -ntp dependency:go-offline && mvn -B -ntp package
+          - id: native-gradle-ubuntu-amd64
+            runtime: gradle
+            path: fixtures/gradle
+            command: gradle --no-daemon dependencies && gradle --no-daemon build
+          - id: native-nuget-ubuntu-amd64
+            runtime: dotnet
+            path: fixtures/nuget
+            command: dotnet restore BafFixture.csproj && dotnet build BafFixture.csproj --no-restore
+          - id: native-go-modules-ubuntu-amd64
+            runtime: go
+            path: fixtures/go
+            command: go mod download && go mod verify && go build ./...
+          - id: native-cargo-ubuntu-amd64
+            runtime: rust
+            path: fixtures/cargo
+            command: cargo fetch && cargo build
+          - id: native-composer-ubuntu-amd64
+            runtime: php
+            path: fixtures/composer
+            command: composer install --no-interaction --no-scripts --prefer-dist && composer show
+    steps:
+      - name: Checkout fixture repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Set up Node.js 20.18.1
+        if: matrix.runtime == 'node' || matrix.runtime == 'pnpm' || matrix.runtime == 'yarn'
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 20.18.1
+
+      - name: Prepare pnpm 9.15.9
+        if: matrix.runtime == 'pnpm'
+        shell: bash
+        run: corepack enable && corepack prepare pnpm@9.15.9 --activate
+
+      - name: Prepare Yarn 4.6.0
+        if: matrix.runtime == 'yarn'
+        shell: bash
+        run: corepack enable && corepack prepare yarn@4.6.0 --activate
+
+      - name: Set up Bun 1.1.42
+        if: matrix.runtime == 'bun'
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: 1.1.42
+
+      - name: Set up Python 3.12.8
+        if: matrix.runtime == 'python' || matrix.runtime == 'poetry' || matrix.runtime == 'uv'
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: 3.12.8
+
+      - name: Prepare Poetry 1.8.5
+        if: matrix.runtime == 'poetry'
+        shell: bash
+        run: python -m pip install --disable-pip-version-check poetry==1.8.5
+
+      - name: Prepare uv 0.5.24
+        if: matrix.runtime == 'uv'
+        shell: bash
+        run: python -m pip install --disable-pip-version-check uv==0.5.24
+
+      - name: Set up Deno 2.1.4
+        if: matrix.runtime == 'deno'
+        uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed # v2
+        with:
+          deno-version: 2.1.4
+
+      - name: Set up Ruby 3.3.6
+        if: matrix.runtime == 'ruby'
+        uses: ruby/setup-ruby@bec3f19a76460dbe12f60def7d1a77585f07516c # v1
+        with:
+          ruby-version: 3.3.6
+          bundler-cache: false
+
+      - name: Prepare Bundler 2.5.23
+        if: matrix.runtime == 'ruby'
+        run: gem install bundler -v 2.5.23 --no-document
+
+      - name: Set up Java 17
+        if: matrix.runtime == 'maven' || matrix.runtime == 'gradle'
+        uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Gradle
+        if: matrix.runtime == 'gradle'
+        uses: gradle/actions/setup-gradle@48b5f213c81028ace310571dc5ec0fbbca0b2947 # v4
+        with:
+          gradle-version: "8.12"
+          cache-disabled: true
+
+      - name: Set up .NET 8.0.404
+        if: matrix.runtime == 'dotnet'
+        uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4
+        with:
+          dotnet-version: 8.0.404
+
+      - name: Set up Go 1.23.4
+        if: matrix.runtime == 'go'
+        uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version: 1.23.4
+          cache: false
+
+      - name: Set up Rust 1.83.0
+        if: matrix.runtime == 'rust'
+        uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable action commit
+        with:
+          toolchain: 1.83.0
+
+      - name: Set up PHP 8.3 and Composer 2
+        if: matrix.runtime == 'php'
+        uses: shivammathur/setup-php@f3e473d116dcccaddc5834248c87452386958240 # v2
+        with:
+          php-version: "8.3"
+          tools: composer:v2
+          coverage: none
+
+      - name: Start InvisiRisk BAF
+        uses: invisirisk/pse-action@1b65605f8d71a0c840878bc90ba262fe7bf7ed2b # latest resolved 2026-09-15
+        with:
+          api_url: ${{ env.IR_API_URL }}
+          app_token: ${{ secrets.IR_API_KEY }}
+          job_identifier: ${{ matrix.id }}
+          job_label: ${{ matrix.id }}
+          workdir: ${{ github.workspace }}/${{ matrix.path }}
+          collect_dependencies: "true"
+          collect_job_status: "true"
+          debug: ${{ inputs.debug }}
+
+      - name: Execute ${{ matrix.id }}
+        working-directory: ${{ matrix.path }}
+        shell: bash
+        run: ${{ matrix.command }}
+
+  # ---------------------------------------------------------------------------
+  # Native runner architecture canary.
+  # ---------------------------------------------------------------------------
+  native-arm64:
+    name: native-npm-ubuntu-arm64
+    needs: preflight
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 20.18.1
+      - name: Start InvisiRisk BAF
+        uses: invisirisk/pse-action@1b65605f8d71a0c840878bc90ba262fe7bf7ed2b
+        with:
+          api_url: ${{ env.IR_API_URL }}
+          app_token: ${{ secrets.IR_API_KEY }}
+          job_identifier: native-npm-ubuntu-arm64
+          job_label: native-npm-ubuntu-arm64
+          workdir: ${{ github.workspace }}/fixtures/npm
+          collect_dependencies: "true"
+          collect_job_status: "true"
+          debug: ${{ inputs.debug }}
+      - name: Install NPM dependencies on ARM64
+        working-directory: fixtures/npm
+        run: npm ci --ignore-scripts --no-audit --no-fund && npm ls --all
+
+  # ---------------------------------------------------------------------------
+  # Fedora job-container canary. Bootstrap tools are installed before PSE so
+  # only the fixture install is attributed to this scenario.
+  # ---------------------------------------------------------------------------
+  native-fedora:
+    name: native-npm-fedora-amd64
+    needs: preflight
+    runs-on: ubuntu-latest
+    container: fedora:41
+    timeout-minutes: 25
+    steps:
+      - name: Prepare Fedora action environment
+        run: dnf install -y ca-certificates git nodejs npm curl tar gzip which iproute procps-ng hostname && dnf clean all
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Start InvisiRisk BAF
+        uses: invisirisk/pse-action@1b65605f8d71a0c840878bc90ba262fe7bf7ed2b
+        with:
+          api_url: ${{ env.IR_API_URL }}
+          app_token: ${{ secrets.IR_API_KEY }}
+          job_identifier: native-npm-fedora-amd64
+          job_label: native-npm-fedora-amd64
+          workdir: ${{ github.workspace }}/fixtures/npm
+          collect_dependencies: "true"
+          collect_job_status: "true"
+          debug: ${{ inputs.debug }}
+      - name: Install NPM dependencies inside Fedora
+        working-directory: fixtures/npm
+        run: npm ci --ignore-scripts --no-audit --no-fund && npm ls --all
+
+  # ---------------------------------------------------------------------------
+  # Docker ecosystems. These use Docker CLI and exercise both single-stage and
+  # multi-stage Dockerfiles. Each stack is a separate matrix job in the UI.
+  # ---------------------------------------------------------------------------
+  docker-ecosystems:
+    name: ${{ matrix.id }}
+    needs: preflight
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        include:
+          - id: docker-node-single-debian-amd64
+            dockerfile: fixtures/docker/node-single/Dockerfile
+          - id: docker-node-multistage-alpine-amd64
+            dockerfile: fixtures/docker/node-multistage/Dockerfile
+          - id: docker-python-multistage-debian-amd64
+            dockerfile: fixtures/docker/python/Dockerfile
+          - id: docker-ruby-multistage-nonroot-amd64
+            dockerfile: fixtures/docker/ruby/Dockerfile
+          - id: docker-maven-multistage-debian-amd64
+            dockerfile: fixtures/docker/maven/Dockerfile
+          - id: docker-dotnet-multistage-debian-amd64
+            dockerfile: fixtures/docker/dotnet/Dockerfile
+          - id: docker-go-multistage-distroless-amd64
+            dockerfile: fixtures/docker/go/Dockerfile
+          - id: docker-rust-multistage-nonroot-amd64
+            dockerfile: fixtures/docker/rust/Dockerfile
+          - id: docker-composer-multistage-debian-amd64
+            dockerfile: fixtures/docker/php/Dockerfile
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Start InvisiRisk BAF
+        uses: invisirisk/pse-action@1b65605f8d71a0c840878bc90ba262fe7bf7ed2b
+        with:
+          api_url: ${{ env.IR_API_URL }}
+          app_token: ${{ secrets.IR_API_KEY }}
+          job_identifier: ${{ matrix.id }}
+          job_label: ${{ matrix.id }}
+          workdir: ${{ github.workspace }}
+          # Docker dependency traffic is captured by the BAF frontend. Disable
+          # filesystem graph scanning here so unrelated fixtures in this monorepo
+          # cannot contaminate this variation's result.
+          collect_dependencies: "false"
+          collect_job_status: "true"
+          debug: ${{ inputs.debug }}
+      - name: Build through BAF BuildKit frontend
+        shell: bash
+        run: |
+          set -euo pipefail
+          proxy="${PSE_PROXY:-http://${PSE_PROXY_IP}:3128}"
+          docker build \
+            --file "${{ matrix.dockerfile }}" \
+            --tag "baf-${{ matrix.id }}:latest" \
+            --build-arg "BUILDKIT_SYNTAX=${BAF_FRONTEND}" \
+            --build-arg "PSE_PROXY=${proxy}" \
+            --secret "id=pse-ca,src=${PSE_CA_CERT_PATH}" \
+            .
+      - name: Smoke test final image
+        run: docker run --rm "baf-${{ matrix.id }}:latest"
+
+  # ---------------------------------------------------------------------------
+  # docker/build-push-action method.
+  # ---------------------------------------------------------------------------
+  docker-buildx-action:
+    name: docker-build-push-action-node-amd64
+    needs: preflight
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+      - name: Start InvisiRisk BAF
+        uses: invisirisk/pse-action@1b65605f8d71a0c840878bc90ba262fe7bf7ed2b
+        with:
+          api_url: ${{ env.IR_API_URL }}
+          app_token: ${{ secrets.IR_API_KEY }}
+          job_identifier: docker-build-push-action-node-amd64
+          job_label: docker-build-push-action-node-amd64
+          workdir: ${{ github.workspace }}
+          # Docker dependency traffic is captured by the BAF frontend. Disable
+          # filesystem graph scanning here so unrelated fixtures in this monorepo
+          # cannot contaminate this variation's result.
+          collect_dependencies: "false"
+          collect_job_status: "true"
+          debug: ${{ inputs.debug }}
+      - name: Export normalized proxy URL
+        run: echo "PSE_PROXY_URL=${PSE_PROXY:-http://${PSE_PROXY_IP}:3128}" >> "$GITHUB_ENV"
+      - name: Build and load image
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+        with:
+          context: .
+          file: fixtures/docker/node-single/Dockerfile
+          push: false
+          load: true
+          tags: baf-buildx-action:latest
+          platforms: linux/amd64
+          build-args: |
+            BUILDKIT_SYNTAX=${{ env.BAF_FRONTEND }}
+            PSE_PROXY=${{ env.PSE_PROXY_URL }}
+          secret-files: |
+            pse-ca=${{ env.PSE_CA_CERT_PATH }}
+      - run: docker run --rm baf-buildx-action:latest
+
+  # ---------------------------------------------------------------------------
+  # Cold then warm BuildKit cache method.
+  # ---------------------------------------------------------------------------
+  docker-cache:
+    name: docker-buildkit-cache-cold-warm-amd64
+    needs: preflight
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+      - name: Start InvisiRisk BAF
+        uses: invisirisk/pse-action@1b65605f8d71a0c840878bc90ba262fe7bf7ed2b
+        with:
+          api_url: ${{ env.IR_API_URL }}
+          app_token: ${{ secrets.IR_API_KEY }}
+          job_identifier: docker-buildkit-cache-cold-warm-amd64
+          job_label: docker-buildkit-cache-cold-warm-amd64
+          workdir: ${{ github.workspace }}
+          # Docker dependency traffic is captured by the BAF frontend. Disable
+          # filesystem graph scanning here so unrelated fixtures in this monorepo
+          # cannot contaminate this variation's result.
+          collect_dependencies: "false"
+          collect_job_status: "true"
+          debug: ${{ inputs.debug }}
+      - name: Cold cache build
+        shell: bash
+        run: |
+          proxy="${PSE_PROXY:-http://${PSE_PROXY_IP}:3128}"
+          docker buildx build --load \
+            --file fixtures/docker/node-multistage/Dockerfile \
+            --tag baf-cache:cold \
+            --build-arg "BUILDKIT_SYNTAX=${BAF_FRONTEND}" \
+            --build-arg "PSE_PROXY=${proxy}" \
+            --secret "id=pse-ca,src=${PSE_CA_CERT_PATH}" \
+            --cache-to type=local,dest=/tmp/baf-cache-a,mode=max .
+      - name: Warm cache build
+        shell: bash
+        run: |
+          proxy="${PSE_PROXY:-http://${PSE_PROXY_IP}:3128}"
+          docker buildx build --load \
+            --file fixtures/docker/node-multistage/Dockerfile \
+            --tag baf-cache:warm \
+            --build-arg "BUILDKIT_SYNTAX=${BAF_FRONTEND}" \
+            --build-arg "PSE_PROXY=${proxy}" \
+            --secret "id=pse-ca,src=${PSE_CA_CERT_PATH}" \
+            --cache-from type=local,src=/tmp/baf-cache-a \
+            --cache-to type=local,dest=/tmp/baf-cache-b,mode=max .
+      - run: docker run --rm baf-cache:warm
+
+  # ---------------------------------------------------------------------------
+  # Docker Compose multi-service method.
+  # ---------------------------------------------------------------------------
+  docker-compose:
+    name: docker-compose-node-python-amd64
+    needs: preflight
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Start InvisiRisk BAF
+        uses: invisirisk/pse-action@1b65605f8d71a0c840878bc90ba262fe7bf7ed2b
+        with:
+          api_url: ${{ env.IR_API_URL }}
+          app_token: ${{ secrets.IR_API_KEY }}
+          job_identifier: docker-compose-node-python-amd64
+          job_label: docker-compose-node-python-amd64
+          workdir: ${{ github.workspace }}
+          # Docker dependency traffic is captured by the BAF frontend. Disable
+          # filesystem graph scanning here so unrelated fixtures in this monorepo
+          # cannot contaminate this variation's result.
+          collect_dependencies: "false"
+          collect_job_status: "true"
+          debug: ${{ inputs.debug }}
+      - name: Build both Compose services
+        shell: bash
+        run: |
+          export PSE_PROXY_IP
+          export PSE_CA_CERT_PATH
+          export BAF_FRONTEND
+          docker compose -f fixtures/docker/compose/compose.json build --no-cache
+      - name: Run Compose service smoke tests
+        run: |
+          docker compose -f fixtures/docker/compose/compose.json run --rm node
+          docker compose -f fixtures/docker/compose/compose.json run --rm python
+      - name: Remove Compose resources
+        if: always()
+        run: docker compose -f fixtures/docker/compose/compose.json down --remove-orphans || true
+
+  # ---------------------------------------------------------------------------
+  # Native Buildx multi-architecture method.
+  # ---------------------------------------------------------------------------
+  docker-multiarch:
+    name: docker-node-multiarch-amd64-arm64
+    needs: preflight
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: docker/setup-qemu-action@c7c53464625b32c7a7e944ae62b3e17d2b600130 # v3
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+      - name: Start InvisiRisk BAF
+        uses: invisirisk/pse-action@1b65605f8d71a0c840878bc90ba262fe7bf7ed2b
+        with:
+          api_url: ${{ env.IR_API_URL }}
+          app_token: ${{ secrets.IR_API_KEY }}
+          job_identifier: docker-node-multiarch-amd64-arm64
+          job_label: docker-node-multiarch-amd64-arm64
+          workdir: ${{ github.workspace }}
+          # Docker dependency traffic is captured by the BAF frontend. Disable
+          # filesystem graph scanning here so unrelated fixtures in this monorepo
+          # cannot contaminate this variation's result.
+          collect_dependencies: "false"
+          collect_job_status: "true"
+          debug: ${{ inputs.debug }}
+      - name: Build AMD64 and ARM64 OCI image
+        shell: bash
+        run: |
+          proxy="${PSE_PROXY:-http://${PSE_PROXY_IP}:3128}"
+          docker buildx build \
+            --platform linux/amd64,linux/arm64 \
+            --file fixtures/docker/node-multistage/Dockerfile \
+            --build-arg "BUILDKIT_SYNTAX=${BAF_FRONTEND}" \
+            --build-arg "PSE_PROXY=${proxy}" \
+            --secret "id=pse-ca,src=${PSE_CA_CERT_PATH}" \
+            --output "type=oci,dest=${RUNNER_TEMP}/baf-multiarch.oci" .
+      - name: Verify OCI artifact exists
+        run: test -s "${RUNNER_TEMP}/baf-multiarch.oci"
+
+  # ---------------------------------------------------------------------------
+  # Docker build-argument propagation method.
+  # ---------------------------------------------------------------------------
+  docker-build-args:
+    name: docker-build-args-environment-amd64
+    needs: preflight
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Start InvisiRisk BAF
+        uses: invisirisk/pse-action@1b65605f8d71a0c840878bc90ba262fe7bf7ed2b
+        with:
+          api_url: ${{ env.IR_API_URL }}
+          app_token: ${{ secrets.IR_API_KEY }}
+          job_identifier: docker-build-args-environment-amd64
+          job_label: docker-build-args-environment-amd64
+          workdir: ${{ github.workspace }}
+          # Docker dependency traffic is captured by the BAF frontend. Disable
+          # filesystem graph scanning here so unrelated fixtures in this monorepo
+          # cannot contaminate this variation's result.
+          collect_dependencies: "false"
+          collect_job_status: "true"
+          debug: ${{ inputs.debug }}
+      - name: Build with application and BAF arguments
+        shell: bash
+        run: |
+          proxy="${PSE_PROXY:-http://${PSE_PROXY_IP}:3128}"
+          docker build \
+            --file fixtures/docker/build-args/Dockerfile \
+            --tag baf-build-args:latest \
+            --build-arg APP_ENV=stage \
+            --build-arg "BUILDKIT_SYNTAX=${BAF_FRONTEND}" \
+            --build-arg "PSE_PROXY=${proxy}" \
+            --secret "id=pse-ca,src=${PSE_CA_CERT_PATH}" .
+      - run: docker run --rm baf-build-args:latest
+
+  # ---------------------------------------------------------------------------
+  # Image save/load artifact round trip.
+  # ---------------------------------------------------------------------------
+  docker-image-artifact:
+    name: docker-image-artifact-roundtrip-amd64
+    needs: preflight
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Start InvisiRisk BAF
+        uses: invisirisk/pse-action@1b65605f8d71a0c840878bc90ba262fe7bf7ed2b
+        with:
+          api_url: ${{ env.IR_API_URL }}
+          app_token: ${{ secrets.IR_API_KEY }}
+          job_identifier: docker-image-artifact-roundtrip-amd64
+          job_label: docker-image-artifact-roundtrip-amd64
+          workdir: ${{ github.workspace }}
+          # Docker dependency traffic is captured by the BAF frontend. Disable
+          # filesystem graph scanning here so unrelated fixtures in this monorepo
+          # cannot contaminate this variation's result.
+          collect_dependencies: "false"
+          collect_job_status: "true"
+          debug: ${{ inputs.debug }}
+      - name: Build and export image
+        shell: bash
+        run: |
+          proxy="${PSE_PROXY:-http://${PSE_PROXY_IP}:3128}"
+          docker build \
+            --file fixtures/docker/node-single/Dockerfile \
+            --tag baf-artifact:latest \
+            --build-arg "BUILDKIT_SYNTAX=${BAF_FRONTEND}" \
+            --build-arg "PSE_PROXY=${proxy}" \
+            --secret "id=pse-ca,src=${PSE_CA_CERT_PATH}" .
+          docker save baf-artifact:latest --output "${RUNNER_TEMP}/baf-artifact.tar"
+          docker image rm baf-artifact:latest
+          docker load --input "${RUNNER_TEMP}/baf-artifact.tar"
+          docker run --rm baf-artifact:latest
+
+  # ---------------------------------------------------------------------------
+  # Base OS/package-manager variations inside Docker.
+  # ---------------------------------------------------------------------------
+  docker-os:
+    name: ${{ matrix.id }}
+    needs: preflight
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        include:
+          - id: os-alpine-docker-amd64
+            base: alpine:3.20
+          - id: os-debian-docker-amd64
+            base: debian:12.9-slim
+          - id: os-ubuntu-docker-amd64
+            base: ubuntu:22.04
+          - id: os-rocky-docker-amd64
+            base: rockylinux:8
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Start InvisiRisk BAF
+        uses: invisirisk/pse-action@1b65605f8d71a0c840878bc90ba262fe7bf7ed2b
+        with:
+          api_url: ${{ env.IR_API_URL }}
+          app_token: ${{ secrets.IR_API_KEY }}
+          job_identifier: ${{ matrix.id }}
+          job_label: ${{ matrix.id }}
+          workdir: ${{ github.workspace }}
+          # Docker dependency traffic is captured by the BAF frontend. Disable
+          # filesystem graph scanning here so unrelated fixtures in this monorepo
+          # cannot contaminate this variation's result.
+          collect_dependencies: "false"
+          collect_job_status: "true"
+          debug: ${{ inputs.debug }}
+      - name: Build ${{ matrix.base }} package-manager canary
+        shell: bash
+        run: |
+          proxy="${PSE_PROXY:-http://${PSE_PROXY_IP}:3128}"
+          docker build \
+            --file fixtures/docker/os-matrix/Dockerfile \
+            --tag "baf-${{ matrix.id }}:latest" \
+            --build-arg "BASE_IMAGE=${{ matrix.base }}" \
+            --build-arg "BUILDKIT_SYNTAX=${BAF_FRONTEND}" \
+            --build-arg "PSE_PROXY=${proxy}" \
+            --secret "id=pse-ca,src=${PSE_CA_CERT_PATH}" .
+      - run: docker run --rm "baf-${{ matrix.id }}:latest"
+
+  # ---------------------------------------------------------------------------
+  # One-click result summary. Every PSE action above collects its own final job
+  # status in its guaranteed post phase; this job reports the aggregate run.
+  # ---------------------------------------------------------------------------
+  workflow-summary:
+    name: One-click matrix result
+    if: always()
+    needs:
+      - preflight
+      - native
+      - native-arm64
+      - native-fedora
+      - docker-ecosystems
+      - docker-buildx-action
+      - docker-cache
+      - docker-compose
+      - docker-multiarch
+      - docker-build-args
+      - docker-image-artifact
+      - docker-os
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Publish summary
+        shell: bash
+        env:
+          NEEDS_JSON: ${{ toJSON(needs) }}
+        run: |
+          set -euo pipefail
+          {
+            echo "# InvisiRisk BAF full matrix"
+            echo
+            echo "Stage portal: ${IR_API_URL}"
+            echo
+            echo "| Job group | Result |"
+            echo "|---|---|"
+            jq -r 'to_entries[] | "| `\(.key)` | \(.value.result) |"' <<< "${NEEDS_JSON}"
+            echo
+            echo "Every variation using PSE was flushed by the action post phase."
+          } >> "${GITHUB_STEP_SUMMARY}"
+
+          failed=$(jq '[to_entries[] | select(.value.result != "success")] | length' <<< "${NEEDS_JSON}")
+          if [[ "${failed}" -gt 0 ]]; then
+            echo "::error::${failed} job group(s) did not complete successfully. See the matrix and IR stage portal."
+            exit 1
+          fi

@@ -1,0 +1,7 @@
+{
+  "name": "baf-fixture-deno-url",
+  "version": "1.0.0",
+  "imports": {
+    "colors": "https://deno.land/std@0.224.0/fmt/colors.ts"
+  }
+}

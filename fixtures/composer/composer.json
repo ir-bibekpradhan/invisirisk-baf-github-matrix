@@ -1,0 +1,13 @@
+{
+  "name": "invisirisk/baf-fixture-composer",
+  "description": "Composer dependency fixture for BAF",
+  "type": "project",
+  "require": {
+    "monolog/monolog": "3.8.1",
+    "guzzlehttp/guzzle": "7.9.2"
+  },
+  "config": {
+    "allow-plugins": {},
+    "sort-packages": true
+  }
+}

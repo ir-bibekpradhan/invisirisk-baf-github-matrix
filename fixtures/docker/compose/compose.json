@@ -1,0 +1,33 @@
+{
+  "services": {
+    "node": {
+      "build": {
+        "context": "../../..",
+        "dockerfile": "fixtures/docker/node-single/Dockerfile",
+        "args": {
+          "BUILDKIT_SYNTAX": "${BAF_FRONTEND}",
+          "PSE_PROXY": "http://${PSE_PROXY_IP}:3128"
+        },
+        "secrets": ["pse-ca"]
+      },
+      "image": "baf-compose-node:latest"
+    },
+    "python": {
+      "build": {
+        "context": "../../..",
+        "dockerfile": "fixtures/docker/python/Dockerfile",
+        "args": {
+          "BUILDKIT_SYNTAX": "${BAF_FRONTEND}",
+          "PSE_PROXY": "http://${PSE_PROXY_IP}:3128"
+        },
+        "secrets": ["pse-ca"]
+      },
+      "image": "baf-compose-python:latest"
+    }
+  },
+  "secrets": {
+    "pse-ca": {
+      "file": "${PSE_CA_CERT_PATH}"
+    }
+  }
+}
