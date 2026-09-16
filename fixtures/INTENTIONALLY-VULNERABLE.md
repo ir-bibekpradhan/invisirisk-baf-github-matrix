@@ -29,7 +29,7 @@ Candidate versions were checked against the [OSV vulnerability database](https:/
 | Go | `golang.org/x/text v0.3.7` | 3 | `GO-2022-1059` | Go modules fixture |
 | crates.io | `time 0.1.44` | 2 | `RUSTSEC-2020-0071` | Cargo fixture |
 | crates.io | `chrono 0.4.19` | 1 | `RUSTSEC-2020-0159` | Cargo fixture |
-| crates.io | `smallvec 0.6.9` | 9 | `RUSTSEC-2018-0018` | Cargo fixture |
+| crates.io | `smallvec 0.6.13` | 2 | `RUSTSEC-2021-0003` | Cargo fixture |
 | Packagist | `guzzlehttp/guzzle 7.9.2` | 9 | `GHSA-94pj-82f3-465w` | Composer fixture |
 | Packagist | `firebase/php-jwt 5.2.0` | 2 | `GHSA-2x45-7fc3-mxwq` | Composer fixture |
 | Packagist | `symfony/http-foundation 5.4.20` | 2 | `GHSA-3rg7-wf37-54rm` | Composer fixture |
