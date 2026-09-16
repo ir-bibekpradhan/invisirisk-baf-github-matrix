@@ -8,4 +8,4 @@ FROM python:3.12.8-slim-bookworm
 COPY --from=build /install /usr/local
 RUN useradd --create-home appuser
 USER appuser
-CMD ["python", "-c", "import requests; print('docker-python-ok', requests.__version__)"]
+CMD ["python", "-c", "from importlib.metadata import version; print('docker-python-ok', version('requests'), version('urllib3'))"]
