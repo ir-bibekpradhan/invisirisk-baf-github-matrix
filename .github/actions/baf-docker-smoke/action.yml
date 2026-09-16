@@ -1,0 +1,14 @@
+name: BAF Docker container action smoke test
+description: Downloads a pinned package from inside a Docker-based GitHub Action through PSE.
+
+inputs:
+  package:
+    description: Exact NPM package and version to download.
+    required: false
+    default: lodash@4.17.11
+
+runs:
+  using: docker
+  image: Dockerfile
+  args:
+    - ${{ inputs.package }}

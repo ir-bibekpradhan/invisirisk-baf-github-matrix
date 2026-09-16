@@ -5,8 +5,10 @@
     "axios": "npm:axios@1.7.9",
     "chalk": "npm:chalk@5.4.1",
     "dayjs": "npm:dayjs@1.11.13",
+    "jquery": "npm:jquery@3.4.1",
     "lodash": "npm:lodash@4.17.11",
     "minimist": "npm:minimist@0.0.8",
+    "node-fetch": "npm:node-fetch@2.6.0",
     "semver": "npm:semver@7.6.3",
     "uuid": "npm:uuid@11.0.3",
     "zod": "npm:zod@3.24.1"

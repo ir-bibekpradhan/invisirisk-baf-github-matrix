@@ -44,8 +44,10 @@ __metadata:
     axios: "npm:1.7.9"
     chalk: "npm:5.4.1"
     dayjs: "npm:1.11.13"
+    jquery: "npm:3.4.1"
     lodash: "npm:4.17.11"
     minimist: "npm:0.0.8"
+    node-fetch: "npm:2.6.0"
     semver: "npm:7.6.3"
     uuid: "npm:11.0.3"
     zod: "npm:3.24.1"
@@ -238,6 +240,13 @@ __metadata:
   languageName: node
   linkType: hard
 
+"jquery@npm:3.4.1":
+  version: 3.4.1
+  resolution: "jquery@npm:3.4.1"
+  checksum: 10c0/bddcd4ab536e4b00fb6aa6526594e4c2cf5f8e94bcc77e371af14c698e2a46dbde144eebdd49c8ebc1e23fee0e222421b41e0af7fbea645b4f14ad76ddf8b779
+  languageName: node
+  linkType: hard
+
 "lodash@npm:4.17.11":
   version: 4.17.11
   resolution: "lodash@npm:4.17.11"
@@ -272,6 +281,13 @@ __metadata:
   version: 0.0.8
   resolution: "minimist@npm:0.0.8"
   checksum: 10c0/d0a998c3042922dbcd5f23566b52811d6977649ad089fd75dd89e8a9bff27634194900818b2dfb1b873f204edb902d0c8cdea9cb8dca8488b301f69bd522d5dc
+  languageName: node
+  linkType: hard
+
+"node-fetch@npm:2.6.0":
+  version: 2.6.0
+  resolution: "node-fetch@npm:2.6.0"
+  checksum: 10c0/ad8b68b9d93c6e7c3f1e8f3cb3d3d48449a3aa7d9df444c332573b6b49393495c30dffef81adc7b1eb3da8acf285d05399bfd685d8a68bd5cc3704bb00861f85
   languageName: node
   linkType: hard
 

@@ -4,7 +4,9 @@
   "imports": {
     "colors": "https://deno.land/std@0.224.0/fmt/colors.ts",
     "path": "https://deno.land/std@0.224.0/path/mod.ts",
+    "jquery-vulnerable": "npm:jquery@3.4.1",
     "lodash-vulnerable": "npm:lodash@4.17.11",
-    "minimist-vulnerable": "npm:minimist@0.0.8"
+    "minimist-vulnerable": "npm:minimist@0.0.8",
+    "node-fetch-vulnerable": "npm:node-fetch@2.6.0"
   }
 }

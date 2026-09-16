@@ -3,6 +3,15 @@ name: InvisiRisk BAF - Full GitHub Matrix
 on:
   workflow_dispatch:
     inputs:
+      ir_api_url:
+        description: InvisiRisk environment endpoint
+        required: true
+        type: choice
+        default: https://app.stage.invisirisk.com
+        options:
+          - https://app.dev.invisirisk.com
+          - https://app.stage.invisirisk.com
+          - https://app.invisirisk.com
       debug:
         description: Enable verbose PSE diagnostics
         required: false
@@ -19,17 +28,18 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  # This suite is intentionally stage-only. The preflight job rejects any change.
-  IR_API_URL: https://app.stage.invisirisk.com
+  # Select the endpoint when manually starting the workflow. Rotate the
+  # IR_API_KEY value once in GitHub Actions Secrets; never place it in this file.
+  IR_API_URL: ${{ inputs.ir_api_url }}
   # OCI index digest resolved from baf-buildkit:latest on 2026-09-15.
   BAF_FRONTEND: public.ecr.aws/w3c0c0n7/invisirisk/baf-buildkit@sha256:7e3e051a0e9e26b09043b421742f33b83ffaa0cf4f47a957152b6e17571a2249
   DOCKER_BUILDKIT: "1"
-  # PSE must never proxy its own stage control-plane traffic.
-  NO_PROXY: app.stage.invisirisk.com,app.invisirisk.com,localhost,127.0.0.1
+  # PSE must never proxy IR control-plane traffic.
+  NO_PROXY: app.dev.invisirisk.com,app.stage.invisirisk.com,app.invisirisk.com,localhost,127.0.0.1
 
 jobs:
   preflight:
-    name: Validate stage-only configuration
+    name: Validate centralized IR configuration
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -39,15 +49,19 @@ jobs:
           IR_API_KEY: ${{ secrets.IR_API_KEY }}
         run: |
           set -euo pipefail
-          if [[ "${IR_API_URL}" != "https://app.stage.invisirisk.com" ]]; then
-            echo "::error::This conformance suite may only target IR stage."
-            exit 1
-          fi
+          case "${IR_API_URL}" in
+            https://app.dev.invisirisk.com|https://app.stage.invisirisk.com|https://app.invisirisk.com)
+              ;;
+            *)
+              echo "::error::IR_API_URL must be an approved InvisiRisk dev, stage, or production endpoint without a trailing slash."
+              exit 1
+              ;;
+          esac
           if [[ -z "${IR_API_KEY}" ]]; then
-            echo "::error::Add IR_API_KEY under Settings > Secrets and variables > Actions."
+            echo "::error::Configure IR_API_KEY under Settings > Secrets and variables > Actions."
             exit 1
           fi
-          echo "Stage endpoint and secret presence validated."
+          echo "IR endpoint and secret presence validated."
 
   # ---------------------------------------------------------------------------
   # Native package managers - one isolated matrix entry equals one GitHub job.
@@ -104,7 +118,7 @@ jobs:
           - id: native-deno-url-ubuntu-amd64
             runtime: deno
             path: fixtures/deno-url
-            command: deno cache --reload main.ts && deno run main.ts
+            command: deno install && deno cache --reload main.ts && deno run main.ts
           - id: native-deno-workspace-ubuntu-amd64
             runtime: deno
             path: fixtures/deno-workspace
@@ -261,8 +275,8 @@ jobs:
             exit 1
           fi
           # The downloaded bootstrap currently exports a production-only bypass.
-          # Restore stage explicitly so policy and /end calls cannot loop through PSE.
-          bypass="app.stage.invisirisk.com,app.invisirisk.com,localhost,127.0.0.1"
+          # Restore the selected IR control-plane bypass after PSE setup.
+          bypass="${IR_API_URL#https://},localhost,127.0.0.1"
           echo "NO_PROXY=${bypass}" >> "${GITHUB_ENV}"
           echo "no_proxy=${bypass}" >> "${GITHUB_ENV}"
 
@@ -309,8 +323,8 @@ jobs:
             exit 1
           fi
           # The downloaded bootstrap currently exports a production-only bypass.
-          # Restore stage explicitly so policy and /end calls cannot loop through PSE.
-          bypass="app.stage.invisirisk.com,app.invisirisk.com,localhost,127.0.0.1"
+          # Restore the selected IR control-plane bypass after PSE setup.
+          bypass="${IR_API_URL#https://},localhost,127.0.0.1"
           echo "NO_PROXY=${bypass}" >> "${GITHUB_ENV}"
           echo "no_proxy=${bypass}" >> "${GITHUB_ENV}"
       - name: Install NPM dependencies on ARM64
@@ -356,8 +370,8 @@ jobs:
             exit 1
           fi
           # The downloaded bootstrap currently exports a production-only bypass.
-          # Restore stage explicitly so policy and /end calls cannot loop through PSE.
-          bypass="app.stage.invisirisk.com,app.invisirisk.com,localhost,127.0.0.1"
+          # Restore the selected IR control-plane bypass after PSE setup.
+          bypass="${IR_API_URL#https://},localhost,127.0.0.1"
           echo "NO_PROXY=${bypass}" >> "${GITHUB_ENV}"
           echo "no_proxy=${bypass}" >> "${GITHUB_ENV}"
       - name: Install NPM dependencies inside Fedora
@@ -426,8 +440,8 @@ jobs:
             exit 1
           fi
           # The downloaded bootstrap currently exports a production-only bypass.
-          # Restore stage explicitly so policy and /end calls cannot loop through PSE.
-          bypass="app.stage.invisirisk.com,app.invisirisk.com,localhost,127.0.0.1"
+          # Restore the selected IR control-plane bypass after PSE setup.
+          bypass="${IR_API_URL#https://},localhost,127.0.0.1"
           echo "NO_PROXY=${bypass}" >> "${GITHUB_ENV}"
           echo "no_proxy=${bypass}" >> "${GITHUB_ENV}"
       - name: Build through BAF BuildKit frontend
@@ -484,8 +498,8 @@ jobs:
             exit 1
           fi
           # The downloaded bootstrap currently exports a production-only bypass.
-          # Restore stage explicitly so policy and /end calls cannot loop through PSE.
-          bypass="app.stage.invisirisk.com,app.invisirisk.com,localhost,127.0.0.1"
+          # Restore the selected IR control-plane bypass after PSE setup.
+          bypass="${IR_API_URL#https://},localhost,127.0.0.1"
           echo "NO_PROXY=${bypass}" >> "${GITHUB_ENV}"
           echo "no_proxy=${bypass}" >> "${GITHUB_ENV}"
       - name: Export normalized proxy URL
@@ -545,8 +559,8 @@ jobs:
             exit 1
           fi
           # The downloaded bootstrap currently exports a production-only bypass.
-          # Restore stage explicitly so policy and /end calls cannot loop through PSE.
-          bypass="app.stage.invisirisk.com,app.invisirisk.com,localhost,127.0.0.1"
+          # Restore the selected IR control-plane bypass after PSE setup.
+          bypass="${IR_API_URL#https://},localhost,127.0.0.1"
           echo "NO_PROXY=${bypass}" >> "${GITHUB_ENV}"
           echo "no_proxy=${bypass}" >> "${GITHUB_ENV}"
       - name: Cold cache build
@@ -575,11 +589,79 @@ jobs:
       - run: docker run --rm baf-cache:warm
 
   # ---------------------------------------------------------------------------
+  # Docker-based local GitHub Action. The action runs inside its own container
+  # and downloads a pinned package through PSE using a staged runtime CA file.
+  # ---------------------------------------------------------------------------
+  docker-custom-action:
+    name: docker-custom-action-npm-amd64
+    needs: [preflight, docker-buildx-action, docker-cache]
+    if: ${{ always() && needs.preflight.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Start InvisiRisk BAF
+        uses: invisirisk/pse-action@1b65605f8d71a0c840878bc90ba262fe7bf7ed2b
+        with:
+          api_url: ${{ env.IR_API_URL }}
+          app_token: ${{ secrets.IR_API_KEY }}
+          job_identifier: docker-custom-action-npm-amd64
+          job_label: docker-custom-action-npm-amd64
+          workdir: ${{ github.workspace }}/.github/actions/baf-docker-smoke
+          collect_dependencies: "false"
+          collect_job_status: "true"
+          debug: ${{ inputs.debug }}
+      - name: Validate BAF readiness
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -z "${PSE_PROXY_IP:-}" ]]; then
+            echo "::error::PSE action completed without PSE_PROXY_IP."
+            exit 1
+          fi
+          if [[ -z "${PSE_CA_CERT_PATH:-}" || ! -f "${PSE_CA_CERT_PATH}" ]]; then
+            echo "::error::PSE action completed without a readable PSE CA certificate."
+            exit 1
+          fi
+          bypass="${IR_API_URL#https://},localhost,127.0.0.1"
+          echo "NO_PROXY=${bypass}" >> "${GITHUB_ENV}"
+          echo "no_proxy=${bypass}" >> "${GITHUB_ENV}"
+      - name: Prepare Docker action proxy and certificate
+        shell: bash
+        run: |
+          set -euo pipefail
+          runtime_dir="${GITHUB_WORKSPACE}/.baf-docker-action-runtime"
+          install -d -m 700 "${runtime_dir}"
+          install -m 600 "${PSE_CA_CERT_PATH}" "${runtime_dir}/pse.crt"
+          proxy="${PSE_PROXY:-http://${PSE_PROXY_IP}:3128}"
+          {
+            echo "HTTP_PROXY=${proxy}"
+            echo "HTTPS_PROXY=${proxy}"
+            echo "http_proxy=${proxy}"
+            echo "https_proxy=${proxy}"
+            echo "PSE_CA_CERT_FILE=/github/workspace/.baf-docker-action-runtime/pse.crt"
+          } >> "${GITHUB_ENV}"
+      - name: Download vulnerable Lodash inside Docker-based action
+        uses: ./.github/actions/baf-docker-smoke
+        with:
+          package: lodash@4.17.11
+      - name: Download vulnerable node-fetch inside Docker-based action
+        uses: ./.github/actions/baf-docker-smoke
+        with:
+          package: node-fetch@2.6.0
+      - name: Remove staged PSE certificate
+        if: always()
+        shell: bash
+        run: |
+          rm -f "${GITHUB_WORKSPACE}/.baf-docker-action-runtime/pse.crt"
+          rmdir "${GITHUB_WORKSPACE}/.baf-docker-action-runtime" 2>/dev/null || true
+
+  # ---------------------------------------------------------------------------
   # Docker Compose multi-service method.
   # ---------------------------------------------------------------------------
   docker-compose:
     name: docker-compose-node-python-amd64
-    needs: [preflight, docker-buildx-action, docker-cache]
+    needs: [preflight, docker-custom-action]
     if: ${{ always() && needs.preflight.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 40
@@ -612,8 +694,8 @@ jobs:
             exit 1
           fi
           # The downloaded bootstrap currently exports a production-only bypass.
-          # Restore stage explicitly so policy and /end calls cannot loop through PSE.
-          bypass="app.stage.invisirisk.com,app.invisirisk.com,localhost,127.0.0.1"
+          # Restore the selected IR control-plane bypass after PSE setup.
+          bypass="${IR_API_URL#https://},localhost,127.0.0.1"
           echo "NO_PROXY=${bypass}" >> "${GITHUB_ENV}"
           echo "no_proxy=${bypass}" >> "${GITHUB_ENV}"
       - name: Build both Compose services
@@ -636,7 +718,7 @@ jobs:
   # ---------------------------------------------------------------------------
   docker-multiarch:
     name: docker-node-multiarch-amd64-arm64
-    needs: [preflight, docker-buildx-action, docker-cache]
+    needs: [preflight, docker-custom-action]
     if: ${{ always() && needs.preflight.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -671,8 +753,8 @@ jobs:
             exit 1
           fi
           # The downloaded bootstrap currently exports a production-only bypass.
-          # Restore stage explicitly so policy and /end calls cannot loop through PSE.
-          bypass="app.stage.invisirisk.com,app.invisirisk.com,localhost,127.0.0.1"
+          # Restore the selected IR control-plane bypass after PSE setup.
+          bypass="${IR_API_URL#https://},localhost,127.0.0.1"
           echo "NO_PROXY=${bypass}" >> "${GITHUB_ENV}"
           echo "no_proxy=${bypass}" >> "${GITHUB_ENV}"
       - name: Build AMD64 and ARM64 OCI image
@@ -727,8 +809,8 @@ jobs:
             exit 1
           fi
           # The downloaded bootstrap currently exports a production-only bypass.
-          # Restore stage explicitly so policy and /end calls cannot loop through PSE.
-          bypass="app.stage.invisirisk.com,app.invisirisk.com,localhost,127.0.0.1"
+          # Restore the selected IR control-plane bypass after PSE setup.
+          bypass="${IR_API_URL#https://},localhost,127.0.0.1"
           echo "NO_PROXY=${bypass}" >> "${GITHUB_ENV}"
           echo "no_proxy=${bypass}" >> "${GITHUB_ENV}"
       - name: Build with application and BAF arguments
@@ -782,8 +864,8 @@ jobs:
             exit 1
           fi
           # The downloaded bootstrap currently exports a production-only bypass.
-          # Restore stage explicitly so policy and /end calls cannot loop through PSE.
-          bypass="app.stage.invisirisk.com,app.invisirisk.com,localhost,127.0.0.1"
+          # Restore the selected IR control-plane bypass after PSE setup.
+          bypass="${IR_API_URL#https://},localhost,127.0.0.1"
           echo "NO_PROXY=${bypass}" >> "${GITHUB_ENV}"
           echo "no_proxy=${bypass}" >> "${GITHUB_ENV}"
       - name: Build and export image
@@ -852,8 +934,8 @@ jobs:
             exit 1
           fi
           # The downloaded bootstrap currently exports a production-only bypass.
-          # Restore stage explicitly so policy and /end calls cannot loop through PSE.
-          bypass="app.stage.invisirisk.com,app.invisirisk.com,localhost,127.0.0.1"
+          # Restore the selected IR control-plane bypass after PSE setup.
+          bypass="${IR_API_URL#https://},localhost,127.0.0.1"
           echo "NO_PROXY=${bypass}" >> "${GITHUB_ENV}"
           echo "no_proxy=${bypass}" >> "${GITHUB_ENV}"
       - name: Build ${{ matrix.base }} package-manager canary
@@ -884,6 +966,7 @@ jobs:
       - docker-ecosystems
       - docker-buildx-action
       - docker-cache
+      - docker-custom-action
       - docker-compose
       - docker-multiarch
       - docker-build-args
@@ -901,7 +984,7 @@ jobs:
           {
             echo "# InvisiRisk BAF full matrix"
             echo
-            echo "Stage portal: ${IR_API_URL}"
+            echo "IR portal: ${IR_API_URL}"
             echo
             echo "| Job group | Result |"
             echo "|---|---|"

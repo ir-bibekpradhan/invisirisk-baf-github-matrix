@@ -7,3 +7,5 @@ python-dateutil==2.9.0.post0
 # Intentionally vulnerable historical versions for BAF detection tests
 requests==2.19.1
 urllib3==1.23
+Jinja2==2.11.2
+Werkzeug==0.16.1

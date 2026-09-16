@@ -10,4 +10,6 @@ serde = { version = "=1.0.217", features = ["derive"] }
 serde_json = "=1.0.138"
 uuid = { version = "=1.11.0", features = ["v4"] }
 # Intentionally vulnerable historical version for BAF detection tests
+chrono = "=0.4.19"
+smallvec = "=0.6.9"
 time = "=0.1.44"

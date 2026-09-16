@@ -4,7 +4,9 @@
     "@std/assert": "jsr:@std/assert@1.0.13",
     "@std/fmt": "jsr:@std/fmt@1.0.5",
     "axios": "npm:axios@1.7.9",
+    "jquery": "npm:jquery@3.4.1",
     "lodash": "npm:lodash@4.17.11",
-    "minimist": "npm:minimist@0.0.8"
+    "minimist": "npm:minimist@0.0.8",
+    "node-fetch": "npm:node-fetch@2.6.0"
   }
 }

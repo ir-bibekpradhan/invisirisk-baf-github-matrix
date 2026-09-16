@@ -12,3 +12,4 @@
 *.tar
 *.oci
 .env
+.baf-docker-action-runtime/

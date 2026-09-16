@@ -10,19 +10,28 @@ One private repository and one manually triggered GitHub Actions workflow for ex
 
 Every matrix variation appears as a separate GitHub Actions job. Every BAF-enabled job starts its own PSE session because GitHub jobs execute on isolated runners. The pinned PSE action's built-in `post` phase runs with `post-if: always()` to flush dependency data and collect terminal job status—even when the workload fails.
 
+## Maintainer and AI handoff
+
+See [`AI-HANDOFF.md`](AI-HANDOFF.md) for the complete workflow architecture, job-by-job behavior, PSE lifecycle, safety invariants, failure history, validation evidence, troubleshooting map, and extension procedure. Future agents should read it before modifying this repository.
+
 ## One-time setup
 
 1. Open **Settings → Secrets and variables → Actions** in this repository.
-2. Create a repository secret named `IR_API_KEY` containing a stage InvisiRisk application token.
+2. Create a repository secret named `IR_API_KEY` containing a token valid for the environment you plan to select.
 3. Open **Actions → InvisiRisk BAF — Full GitHub Matrix → Run workflow**.
+4. Select the IR endpoint from the workflow dropdown, then start the run.
 
-The workflow refuses any IR URL other than:
+The workflow accepts these explicitly approved endpoints:
 
 ```text
+https://app.dev.invisirisk.com
 https://app.stage.invisirisk.com
+https://app.invisirisk.com
 ```
 
-Never put the API key in YAML, a fixture, an artifact or a log.
+The default is stage. Select production deliberately because the complete matrix
+creates real build records in the selected IR environment. Never put the API key
+in YAML, a fixture, an artifact or a log.
 
 ## Current matrix
 
@@ -45,6 +54,7 @@ Node/NPM, Python/pip, Ruby/Bundler, Java/Maven, .NET/NuGet, Go modules, Rust/Car
 - Docker CLI, single-stage and multi-stage
 - `docker/build-push-action`
 - cold/warm BuildKit cache
+- local Docker-based custom action
 - Docker Compose multi-service build
 - AMD64 + ARM64 multi-architecture build
 - build arguments/environment
@@ -59,7 +69,7 @@ See [`fixtures/INTENTIONALLY-VULNERABLE.md`](fixtures/INTENTIONALLY-VULNERABLE.m
 
 ## What this first version proves
 
-It proves that every workload can execute while BAF is enabled. The pinned PSE action automatically flushes each job's captured dependency data and terminal job status to the stage IR portal from its guaranteed post phase.
+It proves that every workload can execute while BAF is enabled. The pinned PSE action automatically flushes each job's captured dependency data and terminal job status to the selected IR portal from its guaranteed post phase.
 
 A fully automated assertion that the correct dependencies, SBOM and vulnerabilities appeared in IR requires a supported read-only IR API and stable run correlation identifier. Those were not available in the audited repositories, so this workflow does not pretend that a successful package install alone proves backend correctness.
 
@@ -68,10 +78,10 @@ A fully automated assertion that the correct dependencies, SBOM and vulnerabilit
 - The PSE action and third-party actions are pinned to commit SHAs.
 - The BAF frontend is pinned to the OCI index digest observed when this repository was created.
 - Direct fixture dependencies use exact versions.
-- Tests use a private repository and a stage endpoint only.
+- Tests use a private repository and an explicitly selected dev, stage or production endpoint.
 - Permissions are limited to `contents: read`, `actions: read` and `checks: write`.
 - `fail-fast` is disabled so one failing variation does not hide the remaining results.
-- Parallelism is limited to avoid overloading the stage PSE/IR service.
+- Parallelism is limited to avoid overloading the selected PSE/IR service.
 
 ## Reading the result
 
@@ -85,4 +95,4 @@ docker-node-multiarch-amd64-arm64
 os-rocky-docker-amd64
 ```
 
-The final `workflow-summary` job always reports the aggregate result. Each variation's own PSE post phase sends its dependency data and terminal job status to IR. Review the matching workflow/build in the stage IR portal after completion.
+The final `workflow-summary` job always reports the aggregate result. Each variation's own PSE post phase sends its dependency data and terminal job status to IR. Review the matching workflow/build in the selected IR portal after completion.

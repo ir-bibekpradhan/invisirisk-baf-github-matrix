@@ -6,7 +6,9 @@
     "@std/encoding": "jsr:@std/encoding@1.0.7",
     "@std/fmt": "jsr:@std/fmt@1.0.5",
     "@std/path": "jsr:@std/path@1.0.8",
+    "jquery-vulnerable": "npm:jquery@3.4.1",
     "lodash-vulnerable": "npm:lodash@4.17.11",
-    "minimist-vulnerable": "npm:minimist@0.0.8"
+    "minimist-vulnerable": "npm:minimist@0.0.8",
+    "node-fetch-vulnerable": "npm:node-fetch@2.6.0"
   }
 }
