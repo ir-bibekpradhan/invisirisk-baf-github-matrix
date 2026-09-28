@@ -1,6 +1,10 @@
 name: InvisiRisk BAF - Full GitHub Matrix
 
 on:
+  schedule:
+    # Runs the lightweight schedule gate daily at 1:00 AM NPT. The full matrix
+    # is released by the preflight job only once every five calendar days.
+    - cron: "15 19 * * *"
   workflow_dispatch:
     inputs:
       ir_api_url:
@@ -30,7 +34,7 @@ concurrency:
 env:
   # Select the endpoint when manually starting the workflow. Rotate the
   # IR_API_KEY value once in GitHub Actions Secrets; never place it in this file.
-  IR_API_URL: ${{ inputs.ir_api_url }}
+  IR_API_URL: ${{ github.event_name == 'schedule' && 'https://app.invisirisk.com' || inputs.ir_api_url }}
   # OCI index digest resolved from baf-buildkit:latest on 2026-09-15.
   BAF_FRONTEND: public.ecr.aws/w3c0c0n7/invisirisk/baf-buildkit@sha256:7e3e051a0e9e26b09043b421742f33b83ffaa0cf4f47a957152b6e17571a2249
   DOCKER_BUILDKIT: "1"
@@ -42,7 +46,34 @@ jobs:
     name: Validate centralized IR configuration
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    outputs:
+      run_matrix: ${{ steps.schedule_gate.outputs.run_matrix }}
     steps:
+      - name: Determine whether the five-day matrix is due
+        id: schedule_gate
+        shell: bash
+        run: |
+          set -euo pipefail
+          run_matrix=true
+          reason="manual workflow dispatch"
+
+          if [[ "${GITHUB_EVENT_NAME}" == "schedule" ]]; then
+            anchor_seconds=$(date -u -d "2026-09-28" +%s)
+            npt_date=$(TZ=Asia/Kathmandu date +%F)
+            current_seconds=$(date -u -d "${npt_date}" +%s)
+            elapsed_days=$(( (current_seconds - anchor_seconds) / 86400 ))
+
+            if (( elapsed_days >= 0 && elapsed_days % 5 == 0 )); then
+              reason="scheduled five-day BAF matrix run for ${npt_date}"
+            else
+              run_matrix=false
+              reason="not due on ${npt_date}; next full run remains on the five-day cycle"
+            fi
+          fi
+
+          echo "run_matrix=${run_matrix}" >> "${GITHUB_OUTPUT}"
+          echo "BAF matrix: ${run_matrix} (${reason})"
+
       - name: Reject unsafe configuration
         shell: bash
         env:
@@ -72,6 +103,7 @@ jobs:
   native:
     name: ${{ matrix.id }}
     needs: preflight
+    if: needs.preflight.outputs.run_matrix == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 25
     strategy:
@@ -390,7 +422,9 @@ jobs:
     timeout-minutes: 35
     strategy:
       fail-fast: false
-      max-parallel: 2
+      # Every job resolves the same public ECR BuildKit frontend. Serializing
+      # this matrix avoids concurrent anonymous pulls exhausting ECR's limit.
+      max-parallel: 1
       matrix:
         include:
           - id: docker-node-single-debian-amd64
@@ -449,13 +483,26 @@ jobs:
         run: |
           set -euo pipefail
           proxy="${PSE_PROXY:-http://${PSE_PROXY_IP}:3128}"
-          docker build \
-            --file "${{ matrix.dockerfile }}" \
-            --tag "baf-${{ matrix.id }}:latest" \
-            --build-arg "BUILDKIT_SYNTAX=${BAF_FRONTEND}" \
-            --build-arg "PSE_PROXY=${proxy}" \
-            --secret "id=pse-ca,src=${PSE_CA_CERT_PATH}" \
-            .
+          for attempt in 1 2 3; do
+            if docker build \
+              --file "${{ matrix.dockerfile }}" \
+              --tag "baf-${{ matrix.id }}:latest" \
+              --build-arg "BUILDKIT_SYNTAX=${BAF_FRONTEND}" \
+              --build-arg "PSE_PROXY=${proxy}" \
+              --secret "id=pse-ca,src=${PSE_CA_CERT_PATH}" \
+              .; then
+              exit 0
+            fi
+
+            if [[ "${attempt}" -eq 3 ]]; then
+              echo "::error::Docker build failed after ${attempt} attempts."
+              exit 1
+            fi
+
+            delay=$((attempt * 30))
+            echo "::warning::Docker build attempt ${attempt} failed; retrying in ${delay} seconds."
+            sleep "${delay}"
+          done
       - name: Smoke test final image
         run: docker run --rm "baf-${{ matrix.id }}:latest"
 
@@ -760,14 +807,29 @@ jobs:
       - name: Build AMD64 and ARM64 OCI image
         shell: bash
         run: |
+          set -euo pipefail
           proxy="${PSE_PROXY:-http://${PSE_PROXY_IP}:3128}"
-          docker buildx build \
-            --platform linux/amd64,linux/arm64 \
-            --file fixtures/docker/node-multistage/Dockerfile \
-            --build-arg "BUILDKIT_SYNTAX=${BAF_FRONTEND}" \
-            --build-arg "PSE_PROXY=${proxy}" \
-            --secret "id=pse-ca,src=${PSE_CA_CERT_PATH}" \
-            --output "type=oci,dest=${RUNNER_TEMP}/baf-multiarch.oci" .
+          for attempt in 1 2 3; do
+            rm -f "${RUNNER_TEMP}/baf-multiarch.oci"
+            if docker buildx build \
+              --platform linux/amd64,linux/arm64 \
+              --file fixtures/docker/node-multistage/Dockerfile \
+              --build-arg "BUILDKIT_SYNTAX=${BAF_FRONTEND}" \
+              --build-arg "PSE_PROXY=${proxy}" \
+              --secret "id=pse-ca,src=${PSE_CA_CERT_PATH}" \
+              --output "type=oci,dest=${RUNNER_TEMP}/baf-multiarch.oci" .; then
+              exit 0
+            fi
+
+            if [[ "${attempt}" -eq 3 ]]; then
+              echo "::error::Multi-architecture build failed after ${attempt} attempts."
+              exit 1
+            fi
+
+            delay=$((attempt * 30))
+            echo "::warning::Multi-architecture build attempt ${attempt} failed; retrying in ${delay} seconds."
+            sleep "${delay}"
+          done
       - name: Verify OCI artifact exists
         run: test -s "${RUNNER_TEMP}/baf-multiarch.oci"
 
@@ -957,7 +1019,7 @@ jobs:
   # ---------------------------------------------------------------------------
   workflow-summary:
     name: One-click matrix result
-    if: always()
+    if: always() && needs.preflight.outputs.run_matrix == 'true'
     needs:
       - preflight
       - native
