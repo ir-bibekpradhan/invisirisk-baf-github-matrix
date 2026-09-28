@@ -43,7 +43,16 @@ NPM, pnpm, Yarn, Bun, pip, Poetry, uv, Deno JSR, Deno npm compatibility, Deno UR
 
 - Ubuntu AMD64 (the main native matrix)
 - Ubuntu ARM64 (NPM canary)
+- Windows AMD64 (NPM canary)
+- Windows ARM64 (NPM canary)
+- macOS ARM64 (NPM canary)
+- macOS Intel AMD64 (NPM canary)
 - Fedora AMD64 container (NPM canary)
+
+Every BAF-enabled job records GitHub's `RUNNER_OS` and `RUNNER_ARCH`, the host
+machine value from `uname`, and, for Docker jobs, the Docker server architecture
+and Buildx platforms. The workflow fails immediately when GitHub assigns a
+runner whose OS or architecture does not match the scenario name.
 
 ### Docker technology jobs
 
@@ -52,6 +61,7 @@ Node/NPM, Python/pip, Ruby/Bundler, Java/Maven, .NET/NuGet, Go modules, Rust/Car
 ### Docker method and topology jobs
 
 - Docker CLI, single-stage and multi-stage
+- Docker CLI on native Ubuntu AMD64 and native Ubuntu ARM64 runners
 - `docker/build-push-action`
 - cold/warm BuildKit cache
 - local Docker-based custom action
@@ -91,6 +101,7 @@ One click creates one GitHub workflow run. Matrix entries are individually named
 native-npm-ubuntu-amd64
 native-deno-jsr-ubuntu-amd64
 docker-python-multistage-debian-amd64
+docker-node-native-ubuntu-arm64
 docker-node-multiarch-amd64-arm64
 os-rocky-docker-amd64
 ```

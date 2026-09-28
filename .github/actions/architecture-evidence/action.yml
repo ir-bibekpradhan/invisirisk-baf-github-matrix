@@ -1,0 +1,67 @@
+name: Record runner architecture evidence
+description: Records and validates the GitHub runner OS and architecture before BAF starts
+
+inputs:
+  expected-os:
+    description: Expected RUNNER_OS value
+    required: true
+  expected-arch:
+    description: Expected RUNNER_ARCH value
+    required: true
+  inspect-docker:
+    description: Whether to record Docker and Buildx architecture information
+    required: false
+    default: "false"
+
+runs:
+  using: composite
+  steps:
+    - name: Record host and target architecture
+      shell: bash
+      env:
+        EXPECTED_OS: ${{ inputs.expected-os }}
+        EXPECTED_ARCH: ${{ inputs.expected-arch }}
+        INSPECT_DOCKER: ${{ inputs.inspect-docker }}
+      run: |
+        set -euo pipefail
+        host_machine="$(uname -m 2>/dev/null || echo unavailable)"
+
+        {
+          echo "### Architecture evidence"
+          echo
+          echo "| Signal | Value |"
+          echo "|---|---|"
+          echo "| Job | \`${GITHUB_JOB}\` |"
+          echo "| GitHub runner OS | \`${RUNNER_OS}\` |"
+          echo "| Expected runner OS | \`${EXPECTED_OS}\` |"
+          echo "| GitHub runner architecture | \`${RUNNER_ARCH}\` |"
+          echo "| Expected runner architecture | \`${EXPECTED_ARCH}\` |"
+          echo "| Host machine | \`${host_machine}\` |"
+        } >> "${GITHUB_STEP_SUMMARY}"
+
+        echo "GitHub runner OS: ${RUNNER_OS}"
+        echo "Expected runner OS: ${EXPECTED_OS}"
+        echo "GitHub runner architecture: ${RUNNER_ARCH}"
+        echo "Expected runner architecture: ${EXPECTED_ARCH}"
+        echo "Host machine: ${host_machine}"
+
+        if [[ "${RUNNER_OS}" != "${EXPECTED_OS}" ]]; then
+          echo "::error::Runner OS mismatch: expected ${EXPECTED_OS}, received ${RUNNER_OS}."
+          exit 1
+        fi
+        if [[ "${RUNNER_ARCH}" != "${EXPECTED_ARCH}" ]]; then
+          echo "::error::Runner architecture mismatch: expected ${EXPECTED_ARCH}, received ${RUNNER_ARCH}."
+          exit 1
+        fi
+
+        if [[ "${INSPECT_DOCKER}" == "true" ]]; then
+          docker_arch="$(docker version --format '{{.Server.Arch}}' 2>/dev/null || echo unavailable)"
+          buildx_platforms="$(docker buildx inspect --bootstrap 2>/dev/null | sed -n 's/^Platforms:[[:space:]]*//p' | head -n 1)"
+          buildx_platforms="${buildx_platforms:-unavailable}"
+          echo "Docker server architecture: ${docker_arch}"
+          echo "Buildx platforms: ${buildx_platforms}"
+          {
+            echo "| Docker server architecture | \`${docker_arch}\` |"
+            echo "| Buildx platforms | \`${buildx_platforms}\` |"
+          } >> "${GITHUB_STEP_SUMMARY}"
+        fi

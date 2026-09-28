@@ -155,6 +155,12 @@ jobs:
       - name: Checkout fixture repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
+      - name: Record architecture evidence
+        uses: ./.github/actions/architecture-evidence
+        with:
+          expected-os: Linux
+          expected-arch: X64
+
       - name: Set up Node.js 20.18.1
         if: matrix.runtime == 'node' || matrix.runtime == 'pnpm' || matrix.runtime == 'yarn'
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
@@ -296,6 +302,11 @@ jobs:
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Record architecture evidence
+        uses: ./.github/actions/architecture-evidence
+        with:
+          expected-os: Linux
+          expected-arch: ARM64
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 20.18.1
@@ -332,12 +343,85 @@ jobs:
         run: npm ci --ignore-scripts --no-audit --no-fund && npm ls --all
 
   # ---------------------------------------------------------------------------
+  # GitHub-hosted runner OS and architecture coverage. The main native matrix
+  # already covers Ubuntu AMD64, and native-arm64 covers Ubuntu ARM64. These
+  # canaries make Windows and macOS coverage explicit instead of inferring it.
+  # ---------------------------------------------------------------------------
+  native-host-platforms:
+    name: ${{ matrix.id }}
+    needs: [preflight, native-arm64]
+    if: ${{ always() && needs.preflight.result == 'success' }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        include:
+          - id: native-npm-windows-amd64
+            runner: windows-latest
+            expected_os: Windows
+            expected_arch: X64
+          - id: native-npm-windows-arm64
+            runner: windows-11-arm
+            expected_os: Windows
+            expected_arch: ARM64
+          - id: native-npm-macos-arm64
+            runner: macos-latest
+            expected_os: macOS
+            expected_arch: ARM64
+          - id: native-npm-macos-intel-amd64
+            runner: macos-15-intel
+            expected_os: macOS
+            expected_arch: X64
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Record architecture evidence
+        uses: ./.github/actions/architecture-evidence
+        with:
+          expected-os: ${{ matrix.expected_os }}
+          expected-arch: ${{ matrix.expected_arch }}
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 20.18.1
+      - name: Start InvisiRisk BAF
+        uses: invisirisk/pse-action@1b65605f8d71a0c840878bc90ba262fe7bf7ed2b
+        with:
+          api_url: ${{ env.IR_API_URL }}
+          app_token: ${{ secrets.IR_API_KEY }}
+          job_identifier: ${{ matrix.id }}
+          job_label: ${{ matrix.id }}
+          workdir: ${{ github.workspace }}/fixtures/npm
+          collect_dependencies: "true"
+          collect_job_status: "true"
+          debug: ${{ inputs.debug }}
+      - name: Validate BAF readiness
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -z "${PSE_PROXY_IP:-}" ]]; then
+            echo "::error::PSE action completed without PSE_PROXY_IP."
+            exit 1
+          fi
+          if [[ -z "${PSE_CA_CERT_PATH:-}" || ! -f "${PSE_CA_CERT_PATH}" ]]; then
+            echo "::error::PSE action completed without a readable PSE CA certificate."
+            exit 1
+          fi
+          bypass="${IR_API_URL#https://},localhost,127.0.0.1"
+          echo "NO_PROXY=${bypass}" >> "${GITHUB_ENV}"
+          echo "no_proxy=${bypass}" >> "${GITHUB_ENV}"
+      - name: Install NPM dependencies on ${{ matrix.id }}
+        working-directory: fixtures/npm
+        shell: bash
+        run: npm ci --ignore-scripts --no-audit --no-fund && npm ls --all
+
+  # ---------------------------------------------------------------------------
   # Fedora job-container canary. Bootstrap tools are installed before PSE so
   # only the fixture install is attributed to this scenario.
   # ---------------------------------------------------------------------------
   native-fedora:
     name: native-npm-fedora-amd64
-    needs: [preflight, native]
+    needs: [preflight, native-host-platforms]
     if: ${{ always() && needs.preflight.result == 'success' }}
     runs-on: ubuntu-latest
     container: fedora:41
@@ -346,6 +430,11 @@ jobs:
       - name: Prepare Fedora action environment
         run: dnf install -y ca-certificates git nodejs npm curl tar gzip which iproute procps-ng hostname && dnf clean all
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Record architecture evidence
+        uses: ./.github/actions/architecture-evidence
+        with:
+          expected-os: Linux
+          expected-arch: X64
       - name: Start InvisiRisk BAF
         uses: invisirisk/pse-action@1b65605f8d71a0c840878bc90ba262fe7bf7ed2b
         with:
@@ -413,6 +502,12 @@ jobs:
             dockerfile: fixtures/docker/php/Dockerfile
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Record architecture evidence
+        uses: ./.github/actions/architecture-evidence
+        with:
+          expected-os: Linux
+          expected-arch: X64
+          inspect-docker: "true"
       - name: Start InvisiRisk BAF
         uses: invisirisk/pse-action@1b65605f8d71a0c840878bc90ba262fe7bf7ed2b
         with:
@@ -460,17 +555,83 @@ jobs:
         run: docker run --rm "baf-${{ matrix.id }}:latest"
 
   # ---------------------------------------------------------------------------
+  # Native ARM64 Docker runner canary. The multi-architecture job below uses
+  # QEMU on AMD64; this job proves the frontend on an actual ARM64 host.
+  # ---------------------------------------------------------------------------
+  docker-native-arm64:
+    name: docker-node-native-ubuntu-arm64
+    needs: [preflight, docker-ecosystems]
+    if: ${{ always() && needs.preflight.result == 'success' }}
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Record architecture evidence
+        uses: ./.github/actions/architecture-evidence
+        with:
+          expected-os: Linux
+          expected-arch: ARM64
+          inspect-docker: "true"
+      - name: Start InvisiRisk BAF
+        uses: invisirisk/pse-action@1b65605f8d71a0c840878bc90ba262fe7bf7ed2b
+        with:
+          api_url: ${{ env.IR_API_URL }}
+          app_token: ${{ secrets.IR_API_KEY }}
+          job_identifier: docker-node-native-ubuntu-arm64
+          job_label: docker-node-native-ubuntu-arm64
+          workdir: ${{ github.workspace }}
+          collect_dependencies: "false"
+          collect_job_status: "true"
+          debug: ${{ inputs.debug }}
+      - name: Validate BAF readiness
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -z "${PSE_PROXY_IP:-}" ]]; then
+            echo "::error::PSE action completed without PSE_PROXY_IP."
+            exit 1
+          fi
+          if [[ -z "${PSE_CA_CERT_PATH:-}" || ! -f "${PSE_CA_CERT_PATH}" ]]; then
+            echo "::error::PSE action completed without a readable PSE CA certificate."
+            exit 1
+          fi
+          bypass="${IR_API_URL#https://},localhost,127.0.0.1"
+          echo "NO_PROXY=${bypass}" >> "${GITHUB_ENV}"
+          echo "no_proxy=${bypass}" >> "${GITHUB_ENV}"
+      - name: Build on native ARM64 through BAF BuildKit frontend
+        shell: bash
+        run: |
+          set -euo pipefail
+          proxy="${PSE_PROXY:-http://${PSE_PROXY_IP}:3128}"
+          docker build \
+            --platform linux/arm64 \
+            --file fixtures/docker/node-single/Dockerfile \
+            --tag baf-node-native-arm64:latest \
+            --build-arg "BUILDKIT_SYNTAX=${BAF_FRONTEND}" \
+            --build-arg "PSE_PROXY=${proxy}" \
+            --secret "id=pse-ca,src=${PSE_CA_CERT_PATH}" \
+            .
+      - name: Smoke test native ARM64 image
+        run: docker run --rm baf-node-native-arm64:latest
+
+  # ---------------------------------------------------------------------------
   # docker/build-push-action method.
   # ---------------------------------------------------------------------------
   docker-buildx-action:
     name: docker-build-push-action-node-amd64
-    needs: [preflight, docker-ecosystems]
+    needs: [preflight, docker-native-arm64]
     if: ${{ always() && needs.preflight.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 35
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+      - name: Record architecture evidence
+        uses: ./.github/actions/architecture-evidence
+        with:
+          expected-os: Linux
+          expected-arch: X64
+          inspect-docker: "true"
       - name: Start InvisiRisk BAF
         uses: invisirisk/pse-action@1b65605f8d71a0c840878bc90ba262fe7bf7ed2b
         with:
@@ -525,13 +686,19 @@ jobs:
   # ---------------------------------------------------------------------------
   docker-cache:
     name: docker-buildkit-cache-cold-warm-amd64
-    needs: [preflight, docker-ecosystems]
+    needs: [preflight, docker-native-arm64]
     if: ${{ always() && needs.preflight.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+      - name: Record architecture evidence
+        uses: ./.github/actions/architecture-evidence
+        with:
+          expected-os: Linux
+          expected-arch: X64
+          inspect-docker: "true"
       - name: Start InvisiRisk BAF
         uses: invisirisk/pse-action@1b65605f8d71a0c840878bc90ba262fe7bf7ed2b
         with:
@@ -600,6 +767,12 @@ jobs:
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Record architecture evidence
+        uses: ./.github/actions/architecture-evidence
+        with:
+          expected-os: Linux
+          expected-arch: X64
+          inspect-docker: "true"
       - name: Start InvisiRisk BAF
         uses: invisirisk/pse-action@1b65605f8d71a0c840878bc90ba262fe7bf7ed2b
         with:
@@ -667,6 +840,12 @@ jobs:
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Record architecture evidence
+        uses: ./.github/actions/architecture-evidence
+        with:
+          expected-os: Linux
+          expected-arch: X64
+          inspect-docker: "true"
       - name: Start InvisiRisk BAF
         uses: invisirisk/pse-action@1b65605f8d71a0c840878bc90ba262fe7bf7ed2b
         with:
@@ -726,6 +905,12 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: docker/setup-qemu-action@c7c53464625b32c7a7e944ae62b3e17d2b600130 # v3
       - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+      - name: Record architecture evidence
+        uses: ./.github/actions/architecture-evidence
+        with:
+          expected-os: Linux
+          expected-arch: X64
+          inspect-docker: "true"
       - name: Start InvisiRisk BAF
         uses: invisirisk/pse-action@1b65605f8d71a0c840878bc90ba262fe7bf7ed2b
         with:
@@ -782,6 +967,12 @@ jobs:
     timeout-minutes: 35
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Record architecture evidence
+        uses: ./.github/actions/architecture-evidence
+        with:
+          expected-os: Linux
+          expected-arch: X64
+          inspect-docker: "true"
       - name: Start InvisiRisk BAF
         uses: invisirisk/pse-action@1b65605f8d71a0c840878bc90ba262fe7bf7ed2b
         with:
@@ -837,6 +1028,12 @@ jobs:
     timeout-minutes: 35
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Record architecture evidence
+        uses: ./.github/actions/architecture-evidence
+        with:
+          expected-os: Linux
+          expected-arch: X64
+          inspect-docker: "true"
       - name: Start InvisiRisk BAF
         uses: invisirisk/pse-action@1b65605f8d71a0c840878bc90ba262fe7bf7ed2b
         with:
@@ -907,6 +1104,12 @@ jobs:
             base: rockylinux:8
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Record architecture evidence
+        uses: ./.github/actions/architecture-evidence
+        with:
+          expected-os: Linux
+          expected-arch: X64
+          inspect-docker: "true"
       - name: Start InvisiRisk BAF
         uses: invisirisk/pse-action@1b65605f8d71a0c840878bc90ba262fe7bf7ed2b
         with:
@@ -962,8 +1165,10 @@ jobs:
       - preflight
       - native
       - native-arm64
+      - native-host-platforms
       - native-fedora
       - docker-ecosystems
+      - docker-native-arm64
       - docker-buildx-action
       - docker-cache
       - docker-custom-action
@@ -995,6 +1200,6 @@ jobs:
 
           failed=$(jq '[to_entries[] | select(.value.result != "success")] | length' <<< "${NEEDS_JSON}")
           if [[ "${failed}" -gt 0 ]]; then
-            echo "::error::${failed} job group(s) did not complete successfully. See the matrix and IR stage portal."
+            echo "::error::${failed} job group(s) did not complete successfully. See the matrix and selected IR portal."
             exit 1
           fi

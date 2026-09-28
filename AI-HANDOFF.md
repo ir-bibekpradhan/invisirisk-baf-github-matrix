@@ -4,7 +4,7 @@
 >
 > **Purpose:** Explain what was built, why it was designed this way, how the single GitHub Actions workflow operates, what has already been validated, and which invariants must not be broken.
 >
-> **Snapshot date:** 2026-09-16
+> **Snapshot date:** 2026-09-28
 
 ---
 
@@ -20,9 +20,9 @@
 | Trigger | Manual `workflow_dispatch` only |
 | Required secret | `IR_API_KEY` |
 | IR target | Selected at dispatch: dev, stage (default), or production |
-| Top-level workflow job groups | 14 |
-| BAF test variations | 40 |
-| Total jobs in a successful run | 42: preflight + 40 variations + summary |
+| Top-level workflow job groups | 16 |
+| BAF test variations | 45 |
+| Total jobs in a successful run | 47: preflight + 45 variations + summary |
 | Latest fully cloud-verified commit | `b46a2da` (`Fix Python vulnerable-fixture smoke test`) |
 | Last fully verified run | [GitHub Actions run 35048450608](https://github.com/ir-bibekpradhan/invisirisk-baf-github-matrix/actions/runs/35048450608) |
 | Last verified run result | 41/41 jobs successful (before the Docker custom-action variation) |
@@ -30,6 +30,12 @@
 | Last verified PSE automatic post/finalization | 39/39 successful |
 | Last verified IR end signals | 39/39 returned HTTP 200 |
 | Fatal PSE patterns in final run | 0 |
+
+The 2026-09-28 expansion adds Windows AMD64, Windows ARM64, macOS ARM64,
+macOS Intel AMD64, and native Ubuntu ARM64 Docker canaries. It also records and
+validates runner architecture evidence in every BAF-enabled variation. These
+new combinations require a complete cloud run before they can be described as
+verified BAF support.
 
 If the branch has advanced beyond `b46a2da`, treat this document as historical context and verify the current diff before acting.
 
@@ -83,7 +89,13 @@ Selected endpoint/secret preflight
 ARM64 + Fedora native canaries
           |
           v
+Windows AMD64/ARM64 + macOS ARM64/Intel canaries
+          |
+          v
 9 Docker ecosystem variations (max 2 at once)
+          |
+          v
+Native ARM64 Docker canary
           |
           v
 Buildx-action + cache methods
@@ -297,14 +309,24 @@ The narrow workdir prevents a native job from scanning every other ecosystem in 
 
 ---
 
-## 8. Native OS and architecture canaries: 2 jobs
+## 8. Native OS and architecture canaries: 6 jobs
 
 After the main native matrix:
 
 1. `native-npm-ubuntu-arm64` runs the expanded NPM fixture on the GitHub-hosted ARM64 runner.
-2. `native-npm-fedora-amd64` runs the expanded NPM fixture inside a Fedora 41 job container.
+2. `native-npm-windows-amd64` runs the NPM fixture on the standard Windows X64 runner.
+3. `native-npm-windows-arm64` runs the NPM fixture on the Windows ARM64 runner.
+4. `native-npm-macos-arm64` runs the NPM fixture on the standard Apple Silicon runner.
+5. `native-npm-macos-intel-amd64` runs the NPM fixture on the Intel macOS runner.
+6. `native-npm-fedora-amd64` runs the expanded NPM fixture inside a Fedora 41 job container.
 
 These isolate architecture and runner operating-system behavior without multiplying every package manager by every operating system.
+
+Every BAF-enabled job calls the local `architecture-evidence` composite action
+before PSE starts. It records `RUNNER_OS`, `RUNNER_ARCH`, and `uname -m`; Docker
+jobs also record the Docker server architecture and Buildx platforms. A mismatch
+between the declared scenario and GitHub's assigned runner fails the job before
+the result can be mislabeled in IR.
 
 ---
 
@@ -354,9 +376,15 @@ This is intentional. The BAF BuildKit frontend captures in-container dependency 
 
 ---
 
-## 10. Docker method and topology jobs: 7 jobs
+## 10. Docker method, architecture and topology jobs: 8 jobs
 
 These are separate top-level jobs because they need different GitHub action/setup structures.
+
+### `docker-node-native-ubuntu-arm64`
+
+Runs the Node single-stage Docker fixture on an actual Ubuntu ARM64 GitHub-hosted
+runner and builds explicitly for `linux/arm64`. This is distinct from the QEMU
+multi-architecture scenario, which runs on an AMD64 host.
 
 ### `docker-build-push-action-node-amd64`
 
@@ -422,7 +450,7 @@ It writes a job-group result table to `$GITHUB_STEP_SUMMARY`. If any dependency 
 
 The summary sees top-level matrix groups, not each expanded matrix cell. Individual variation results remain visible in the GitHub job list and IR.
 
-The summary job itself does not start PSE. Each of the 40 variations owns its own PSE lifecycle and IR finalization.
+The summary job itself does not start PSE. Each of the 45 variations owns its own PSE lifecycle and IR finalization.
 
 ---
 
@@ -731,7 +759,10 @@ Not every ecosystem currently has a checked-in lockfile. Direct versions are exa
 
 ### Scope
 
-This version covers GitHub Actions only. It does not test Windows/macOS runners, non-GitHub CI providers, private registries, or the complete BAF allow/block policy matrix.
+This version covers GitHub Actions only. It now exercises Windows and macOS
+runner canaries, but those new combinations remain unverified until the expanded
+cloud run completes. It does not test non-GitHub CI providers, private
+registries, or the complete BAF allow/block policy matrix.
 
 ---
 
