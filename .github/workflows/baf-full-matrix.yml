@@ -26,6 +26,7 @@ permissions:
   contents: read
   actions: read
   checks: write
+  packages: read
 
 concurrency:
   group: baf-full-matrix
@@ -35,8 +36,12 @@ env:
   # Select the endpoint when manually starting the workflow. Rotate the
   # IR_API_KEY value once in GitHub Actions Secrets; never place it in this file.
   IR_API_URL: ${{ github.event_name == 'schedule' && 'https://app.invisirisk.com' || inputs.ir_api_url }}
-  # OCI index digest resolved from baf-buildkit:latest on 2026-09-15.
-  BAF_FRONTEND: public.ecr.aws/w3c0c0n7/invisirisk/baf-buildkit@sha256:7e3e051a0e9e26b09043b421742f33b83ffaa0cf4f47a957152b6e17571a2249
+  # Pull the pinned frontend from Public ECR only once, mirror it to the
+  # repository's authenticated GHCR package, then use that mirror in every
+  # isolated Docker job. This avoids Public ECR's anonymous data-transfer limit.
+  BAF_FRONTEND_SOURCE: public.ecr.aws/w3c0c0n7/invisirisk/baf-buildkit@sha256:7e3e051a0e9e26b09043b421742f33b83ffaa0cf4f47a957152b6e17571a2249
+  BAF_FRONTEND_DIGEST: sha256:7e3e051a0e9e26b09043b421742f33b83ffaa0cf4f47a957152b6e17571a2249
+  BAF_FRONTEND: ghcr.io/${{ github.repository }}:baf-buildkit-7e3e051a
   DOCKER_BUILDKIT: "1"
   # PSE must never proxy IR control-plane traffic.
   NO_PROXY: app.dev.invisirisk.com,app.stage.invisirisk.com,app.invisirisk.com,localhost,127.0.0.1
@@ -93,6 +98,107 @@ jobs:
             exit 1
           fi
           echo "IR endpoint and secret presence validated."
+
+  # ---------------------------------------------------------------------------
+  # Mirror the pinned BAF BuildKit frontend once into this repository's
+  # authenticated GHCR package. Public ECR enforces an anonymous data-transfer
+  # quota; downloading the same frontend in every isolated Docker job exhausted
+  # that quota even with serialized jobs and 30/60-second retries.
+  # ---------------------------------------------------------------------------
+  prepare-baf-frontend:
+    name: Prepare authenticated BAF frontend mirror
+    needs: preflight
+    if: needs.preflight.outputs.run_matrix == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - name: Authenticate Docker to GHCR
+        shell: bash
+        env:
+          GHCR_TOKEN: ${{ github.token }}
+        run: printf '%s' "${GHCR_TOKEN}" | docker login ghcr.io --username "${GITHUB_ACTOR}" --password-stdin
+
+      - name: Reuse or create the BAF frontend mirror
+        shell: bash
+        env:
+          GHCR_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+
+          mirror_is_valid() {
+            docker buildx imagetools inspect "${BAF_FRONTEND}" 2>/dev/null |
+              grep -Fq "Digest:    ${BAF_FRONTEND_DIGEST}"
+          }
+
+          if mirror_is_valid; then
+            echo "Using verified authenticated mirror: ${BAF_FRONTEND}@${BAF_FRONTEND_DIGEST}"
+            exit 0
+          fi
+
+          echo "Mirror is missing; copying the pinned multi-architecture frontend once from Public ECR."
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends skopeo
+
+          authfile="${RUNNER_TEMP}/skopeo-auth.json"
+          trap 'rm -f "${authfile}"' EXIT
+          printf '%s' "${GHCR_TOKEN}" | skopeo login \
+            --authfile "${authfile}" \
+            --username "${GITHUB_ACTOR}" \
+            --password-stdin ghcr.io
+
+          for attempt in 1 2 3 4; do
+            if skopeo copy \
+              --all \
+              --retry-times 3 \
+              --authfile "${authfile}" \
+              "docker://${BAF_FRONTEND_SOURCE}" \
+              "docker://${BAF_FRONTEND}"; then
+              if ! mirror_is_valid; then
+                echo "::error::GHCR mirror digest does not match ${BAF_FRONTEND_DIGEST}."
+                exit 1
+              fi
+              echo "BAF frontend mirror is ready: ${BAF_FRONTEND}@${BAF_FRONTEND_DIGEST}"
+              exit 0
+            fi
+
+            if [[ "${attempt}" -eq 4 ]]; then
+              echo "::error::Unable to seed the GHCR frontend mirror after ${attempt} attempts."
+              exit 1
+            fi
+
+            delay=$((60 * (2 ** (attempt - 1))))
+            echo "::warning::Frontend mirror attempt ${attempt} failed; retrying in ${delay} seconds."
+            sleep "${delay}"
+          done
+
+  # Verify the package with the same read-only permission inherited by all
+  # Docker jobs. This catches package ownership/visibility problems before the
+  # expensive Docker phase starts.
+  verify-baf-frontend:
+    name: Verify BAF frontend mirror consumer access
+    needs: [preflight, prepare-baf-frontend]
+    if: needs.preflight.outputs.run_matrix == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - name: Authenticate Docker to GHCR with read-only package access
+        shell: bash
+        env:
+          GHCR_TOKEN: ${{ github.token }}
+        run: printf '%s' "${GHCR_TOKEN}" | docker login ghcr.io --username "${GITHUB_ACTOR}" --password-stdin
+
+      - name: Verify mirrored index digest
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker buildx imagetools inspect "${BAF_FRONTEND}" |
+            grep -F "Digest:    ${BAF_FRONTEND_DIGEST}"
 
   # ---------------------------------------------------------------------------
   # Native package managers - one isolated matrix entry equals one GitHub job.
@@ -505,14 +611,14 @@ jobs:
   # ---------------------------------------------------------------------------
   docker-ecosystems:
     name: ${{ matrix.id }}
-    needs: [preflight, native-arm64, native-fedora]
+    needs: [preflight, verify-baf-frontend, native-arm64, native-fedora]
     if: ${{ always() && needs.preflight.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 35
     strategy:
       fail-fast: false
-      # Every job resolves the same public ECR BuildKit frontend. Serializing
-      # this matrix avoids concurrent anonymous pulls exhausting ECR's limit.
+      # The Docker phase is strictly serialized. The frontend is pulled from
+      # the authenticated GHCR mirror prepared once near the start of the run.
       max-parallel: 1
       matrix:
         include:
@@ -542,6 +648,11 @@ jobs:
           expected-os: Linux
           expected-arch: X64
           inspect-docker: "true"
+      - name: Authenticate Docker to the BAF frontend mirror
+        shell: bash
+        env:
+          GHCR_TOKEN: ${{ github.token }}
+        run: printf '%s' "${GHCR_TOKEN}" | docker login ghcr.io --username "${GITHUB_ACTOR}" --password-stdin
       - name: Start InvisiRisk BAF
         uses: invisirisk/pse-action@1b65605f8d71a0c840878bc90ba262fe7bf7ed2b
         with:
@@ -619,6 +730,11 @@ jobs:
           expected-os: Linux
           expected-arch: ARM64
           inspect-docker: "true"
+      - name: Authenticate Docker to the BAF frontend mirror
+        shell: bash
+        env:
+          GHCR_TOKEN: ${{ github.token }}
+        run: printf '%s' "${GHCR_TOKEN}" | docker login ghcr.io --username "${GITHUB_ACTOR}" --password-stdin
       - name: Start InvisiRisk BAF
         uses: invisirisk/pse-action@1b65605f8d71a0c840878bc90ba262fe7bf7ed2b
         with:
@@ -679,6 +795,11 @@ jobs:
           expected-os: Linux
           expected-arch: X64
           inspect-docker: "true"
+      - name: Authenticate Docker to the BAF frontend mirror
+        shell: bash
+        env:
+          GHCR_TOKEN: ${{ github.token }}
+        run: printf '%s' "${GHCR_TOKEN}" | docker login ghcr.io --username "${GITHUB_ACTOR}" --password-stdin
       - name: Start InvisiRisk BAF
         uses: invisirisk/pse-action@1b65605f8d71a0c840878bc90ba262fe7bf7ed2b
         with:
@@ -733,7 +854,7 @@ jobs:
   # ---------------------------------------------------------------------------
   docker-cache:
     name: docker-buildkit-cache-cold-warm-amd64
-    needs: [preflight, docker-native-arm64]
+    needs: [preflight, docker-buildx-action]
     if: ${{ always() && needs.preflight.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 40
@@ -746,6 +867,11 @@ jobs:
           expected-os: Linux
           expected-arch: X64
           inspect-docker: "true"
+      - name: Authenticate Docker to the BAF frontend mirror
+        shell: bash
+        env:
+          GHCR_TOKEN: ${{ github.token }}
+        run: printf '%s' "${GHCR_TOKEN}" | docker login ghcr.io --username "${GITHUB_ACTOR}" --password-stdin
       - name: Start InvisiRisk BAF
         uses: invisirisk/pse-action@1b65605f8d71a0c840878bc90ba262fe7bf7ed2b
         with:
@@ -808,7 +934,7 @@ jobs:
   # ---------------------------------------------------------------------------
   docker-custom-action:
     name: docker-custom-action-npm-amd64
-    needs: [preflight, docker-buildx-action, docker-cache]
+    needs: [preflight, docker-cache]
     if: ${{ always() && needs.preflight.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 25
@@ -820,6 +946,11 @@ jobs:
           expected-os: Linux
           expected-arch: X64
           inspect-docker: "true"
+      - name: Authenticate Docker to the BAF frontend mirror
+        shell: bash
+        env:
+          GHCR_TOKEN: ${{ github.token }}
+        run: printf '%s' "${GHCR_TOKEN}" | docker login ghcr.io --username "${GITHUB_ACTOR}" --password-stdin
       - name: Start InvisiRisk BAF
         uses: invisirisk/pse-action@1b65605f8d71a0c840878bc90ba262fe7bf7ed2b
         with:
@@ -893,6 +1024,11 @@ jobs:
           expected-os: Linux
           expected-arch: X64
           inspect-docker: "true"
+      - name: Authenticate Docker to the BAF frontend mirror
+        shell: bash
+        env:
+          GHCR_TOKEN: ${{ github.token }}
+        run: printf '%s' "${GHCR_TOKEN}" | docker login ghcr.io --username "${GITHUB_ACTOR}" --password-stdin
       - name: Start InvisiRisk BAF
         uses: invisirisk/pse-action@1b65605f8d71a0c840878bc90ba262fe7bf7ed2b
         with:
@@ -944,7 +1080,7 @@ jobs:
   # ---------------------------------------------------------------------------
   docker-multiarch:
     name: docker-node-multiarch-amd64-arm64
-    needs: [preflight, docker-custom-action]
+    needs: [preflight, docker-compose]
     if: ${{ always() && needs.preflight.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -958,6 +1094,11 @@ jobs:
           expected-os: Linux
           expected-arch: X64
           inspect-docker: "true"
+      - name: Authenticate Docker to the BAF frontend mirror
+        shell: bash
+        env:
+          GHCR_TOKEN: ${{ github.token }}
+        run: printf '%s' "${GHCR_TOKEN}" | docker login ghcr.io --username "${GITHUB_ACTOR}" --password-stdin
       - name: Start InvisiRisk BAF
         uses: invisirisk/pse-action@1b65605f8d71a0c840878bc90ba262fe7bf7ed2b
         with:
@@ -1023,7 +1164,7 @@ jobs:
   # ---------------------------------------------------------------------------
   docker-build-args:
     name: docker-build-args-environment-amd64
-    needs: [preflight, docker-compose, docker-multiarch]
+    needs: [preflight, docker-multiarch]
     if: ${{ always() && needs.preflight.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 35
@@ -1035,6 +1176,11 @@ jobs:
           expected-os: Linux
           expected-arch: X64
           inspect-docker: "true"
+      - name: Authenticate Docker to the BAF frontend mirror
+        shell: bash
+        env:
+          GHCR_TOKEN: ${{ github.token }}
+        run: printf '%s' "${GHCR_TOKEN}" | docker login ghcr.io --username "${GITHUB_ACTOR}" --password-stdin
       - name: Start InvisiRisk BAF
         uses: invisirisk/pse-action@1b65605f8d71a0c840878bc90ba262fe7bf7ed2b
         with:
@@ -1084,7 +1230,7 @@ jobs:
   # ---------------------------------------------------------------------------
   docker-image-artifact:
     name: docker-image-artifact-roundtrip-amd64
-    needs: [preflight, docker-compose, docker-multiarch]
+    needs: [preflight, docker-build-args]
     if: ${{ always() && needs.preflight.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 35
@@ -1096,6 +1242,11 @@ jobs:
           expected-os: Linux
           expected-arch: X64
           inspect-docker: "true"
+      - name: Authenticate Docker to the BAF frontend mirror
+        shell: bash
+        env:
+          GHCR_TOKEN: ${{ github.token }}
+        run: printf '%s' "${GHCR_TOKEN}" | docker login ghcr.io --username "${GITHUB_ACTOR}" --password-stdin
       - name: Start InvisiRisk BAF
         uses: invisirisk/pse-action@1b65605f8d71a0c840878bc90ba262fe7bf7ed2b
         with:
@@ -1147,13 +1298,13 @@ jobs:
   # ---------------------------------------------------------------------------
   docker-os:
     name: ${{ matrix.id }}
-    needs: [preflight, docker-build-args, docker-image-artifact]
+    needs: [preflight, docker-image-artifact]
     if: ${{ always() && needs.preflight.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 35
     strategy:
       fail-fast: false
-      max-parallel: 2
+      max-parallel: 1
       matrix:
         include:
           - id: os-alpine-docker-amd64
@@ -1172,6 +1323,11 @@ jobs:
           expected-os: Linux
           expected-arch: X64
           inspect-docker: "true"
+      - name: Authenticate Docker to the BAF frontend mirror
+        shell: bash
+        env:
+          GHCR_TOKEN: ${{ github.token }}
+        run: printf '%s' "${GHCR_TOKEN}" | docker login ghcr.io --username "${GITHUB_ACTOR}" --password-stdin
       - name: Start InvisiRisk BAF
         uses: invisirisk/pse-action@1b65605f8d71a0c840878bc90ba262fe7bf7ed2b
         with:
@@ -1225,6 +1381,8 @@ jobs:
     if: always() && needs.preflight.outputs.run_matrix == 'true'
     needs:
       - preflight
+      - prepare-baf-frontend
+      - verify-baf-frontend
       - native
       - native-arm64
       - native-host-platforms
