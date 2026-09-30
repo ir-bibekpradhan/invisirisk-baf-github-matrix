@@ -71,6 +71,10 @@ Node/NPM, Python/pip, Ruby/Bundler, Java/Maven, .NET/NuGet, Go modules, Rust/Car
 - image save/load artifact round trip
 - Alpine, Debian, Ubuntu and Rocky Linux base images
 
+## Frontend registry rate-limit protection
+
+Docker jobs do not repeatedly pull the BAF BuildKit frontend from Public ECR. At the start of a full run, `prepare-baf-frontend` verifies or creates one multi-architecture copy in this repository's authenticated GHCR package. A separate read-only consumer job validates the mirror's visibility and exact digest before the Docker phase. All Docker variations log in with their short-lived `GITHUB_TOKEN`, consume that mirror, and run strictly one at a time. This prevents Public ECR's anonymous `429 Too Many Requests - Data limit exceeded` failures.
+
 ## Intentionally vulnerable packages
 
 The fixtures now mix current utility dependencies with exact historical versions that have published OSV records. This allows one run to test package capture and vulnerability mapping, not only successful installation.
@@ -86,12 +90,12 @@ A fully automated assertion that the correct dependencies, SBOM and vulnerabilit
 ## Reproducibility and safety
 
 - The PSE action and third-party actions are pinned to commit SHAs.
-- The BAF frontend is pinned to the OCI index digest observed when this repository was created.
+- The source BAF frontend is pinned to an OCI index digest and copied once into a digest-verified, authenticated GHCR mirror for all Docker jobs.
 - Direct fixture dependencies use exact versions.
 - Tests use a private repository and an explicitly selected dev, stage or production endpoint.
-- Permissions are limited to `contents: read`, `actions: read` and `checks: write`.
+- Permissions are limited to `contents: read`, `actions: read`, `checks: write`, and `packages: read`; only the frontend preparation job receives `packages: write`.
 - `fail-fast` is disabled so one failing variation does not hide the remaining results.
-- Parallelism is limited to avoid overloading the selected PSE/IR service.
+- Native package matrices run at most two jobs at once. The complete Docker phase is serialized to one job at a time.
 
 ## Reading the result
 

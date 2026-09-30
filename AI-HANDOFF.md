@@ -4,7 +4,7 @@
 >
 > **Purpose:** Explain what was built, why it was designed this way, how the single GitHub Actions workflow operates, what has already been validated, and which invariants must not be broken.
 >
-> **Snapshot date:** 2026-09-28
+> **Snapshot date:** 2026-09-30
 
 ---
 
@@ -17,12 +17,12 @@
 | Default branch | `main` |
 | Workflow file | `.github/workflows/baf-full-matrix.yml` |
 | Workflow name | `InvisiRisk BAF - Full GitHub Matrix` |
-| Trigger | Manual `workflow_dispatch` only |
+| Trigger | Five-day scheduled gate plus manual `workflow_dispatch` |
 | Required secret | `IR_API_KEY` |
 | IR target | Selected at dispatch: dev, stage (default), or production |
-| Top-level workflow job groups | 16 |
+| Top-level workflow job groups | 18 |
 | BAF test variations | 45 |
-| Total jobs in a successful run | 47: preflight + 45 variations + summary |
+| Total jobs in a complete full run | 49: preflight + mirror preparation + mirror consumer check + 45 variations + summary |
 | Latest fully cloud-verified commit | `b46a2da` (`Fix Python vulnerable-fixture smoke test`) |
 | Last fully verified run | [GitHub Actions run 35048450608](https://github.com/ir-bibekpradhan/invisirisk-baf-github-matrix/actions/runs/35048450608) |
 | Last verified run result | 41/41 jobs successful (before the Docker custom-action variation) |
@@ -30,6 +30,9 @@
 | Last verified PSE automatic post/finalization | 39/39 successful |
 | Last verified IR end signals | 39/39 returned HTTP 200 |
 | Fatal PSE patterns in final run | 0 |
+| GHCR mirror seed validation | Branch run `36676836638`: copied all 4 platform manifests and verified source index digest; run then canceled because the repository token returned 401 for stage |
+
+The frontend mirror change addresses repeated scheduled-run failures from Public ECR's anonymous `429 Too Many Requests - Data limit exceeded` response. The mirror preparation itself is cloud-verified. A full workload validation must use an `IR_API_KEY` valid for the selected endpoint; the current repository secret was observed working for production schedules but returning 401 when the branch test deliberately selected stage.
 
 The 2026-09-28 expansion adds Windows AMD64, Windows ARM64, macOS ARM64,
 macOS Intel AMD64, and native Ubuntu ARM64 Docker canaries. It also records and
@@ -82,6 +85,9 @@ Manual Run workflow click
           v
 Selected endpoint/secret preflight
           |
+          +----> Mirror pinned BAF frontend once to authenticated GHCR
+          |      and verify read-only consumer access/digest
+          |
           v
 18 native package-manager variations (max 2 at once)
           |
@@ -92,7 +98,7 @@ ARM64 + Fedora native canaries
 Windows AMD64/ARM64 + macOS ARM64/Intel canaries
           |
           v
-9 Docker ecosystem variations (max 2 at once)
+9 Docker ecosystem variations (strictly serialized)
           |
           v
 Native ARM64 Docker canary
@@ -110,13 +116,13 @@ Compose + multi-architecture methods
 Build-arguments + image-artifact methods
           |
           v
-4 container base-OS variations (max 2 at once)
+4 container base-OS variations (strictly serialized)
           |
           v
 One-click aggregate summary
 ```
 
-The workflow is phased because the first test run started many PSE instances simultaneously and overloaded the stage service. That produced intermittent bootstrap `502`, policy-fetch timeout/`403`, PSE readiness timeout, and `/end` failures. Limiting active PSE sessions to two removed those failures in subsequent runs.
+The workflow is phased because the first test run started many PSE instances simultaneously and overloaded the stage service. That produced intermittent bootstrap `502`, policy-fetch timeout/`403`, PSE readiness timeout, and `/end` failures. Native matrices remain limited to two PSE sessions; the Docker phase is strictly serialized. A separate preparation job mirrors the pinned BAF frontend once to authenticated GHCR so isolated Docker jobs do not repeatedly consume Public ECR's anonymous data-transfer quota.
 
 Downstream phases use expressions like:
 
@@ -133,9 +139,9 @@ if: ${{ always() && needs.preflight.result == 'success' }}
 
 The source of truth is `.github/workflows/baf-full-matrix.yml`.
 
-### Manual trigger
+### Triggering
 
-The workflow only has `workflow_dispatch`. It must not automatically run on every push because it launches 39 PSE-backed scenarios and takes approximately 25-30 minutes.
+The workflow supports manual `workflow_dispatch` and a lightweight daily schedule gate that releases the full matrix once every five calendar days. Manual runs launch the full matrix immediately. A full run is expensive because it launches 45 PSE-backed scenarios, including scarce host-platform runners.
 
 The dispatch inputs are:
 
@@ -154,9 +160,10 @@ The workflow intentionally limits `GITHUB_TOKEN` permissions to:
 contents: read
 actions: read
 checks: write
+packages: read
 ```
 
-Do not replace this with `write-all`.
+Do not replace this with `write-all`. Normal jobs receive only package read access. The single `prepare-baf-frontend` job overrides package permission to `write` so it can create or refresh the repository's GHCR mirror.
 
 ### Concurrency
 
@@ -180,15 +187,23 @@ https://app.invisirisk.com
 
 The `preflight` job rejects any other URL and rejects a missing `IR_API_KEY` secret. The key is stored once as a repository Actions secret and is never placed in workflow-wide environment variables. Never weaken these checks into warnings.
 
-### Pinned BAF frontend
+### Pinned BAF frontend and authenticated mirror
 
-Docker jobs use this OCI index digest:
+The source of truth remains this pinned OCI index digest:
 
 ```text
 public.ecr.aws/w3c0c0n7/invisirisk/baf-buildkit@sha256:7e3e051a0e9e26b09043b421742f33b83ffaa0cf4f47a957152b6e17571a2249
 ```
 
-It was resolved from `baf-buildkit:latest` on 2026-09-15. Keep it pinned unless deliberately validating a new frontend candidate.
+`prepare-baf-frontend` copies that multi-architecture index once to:
+
+```text
+ghcr.io/ir-bibekpradhan/invisirisk-baf-github-matrix:baf-buildkit-7e3e051a
+```
+
+It verifies that the GHCR index digest is still `sha256:7e3e051a...` before reuse. The separate `verify-baf-frontend` job then authenticates with package-read permission and resolves the same digest, matching the permission available to normal Docker jobs. Every Docker job logs into GHCR with its short-lived repository `GITHUB_TOKEN` and uses the mirror. The Docker phase is strictly serialized. This design avoids Public ECR's anonymous `429 Too Many Requests - Data limit exceeded` response, which persisted despite 30/60-second retries and a serialized ecosystem matrix.
+
+The source digest was resolved from `baf-buildkit:latest` on 2026-09-15. Keep both source and mirror tag/digest aligned when deliberately validating a new frontend candidate.
 
 ---
 
@@ -653,7 +668,7 @@ pse-ca BuildKit secret
 8. Do not copy the PSE CA, token, proxy variables, or `/tmp` PSE files into the final image.
 9. If adding a top-level job, add it to the phased DAG and to `workflow-summary.needs`.
 10. Add the standard readiness guard after the PSE action.
-11. Keep total concurrent PSE sessions at two or fewer.
+11. Keep Docker execution strictly serialized. Docker matrices use `max-parallel: 1`; top-level Docker jobs form one dependency chain. Native-only matrices may remain at two.
 12. Verify both AMD64 and ARM64 only where architecture is the scenario's purpose.
 
 ---
@@ -666,7 +681,7 @@ Before commit:
 - [ ] Every fixture path exists.
 - [ ] All scenario IDs are unique.
 - [ ] All `needs` targets exist and the DAG is acyclic.
-- [ ] Every matrix has `fail-fast: false` and `max-parallel: 2`.
+- [ ] Native matrices use `max-parallel: 2`; Docker matrices use `max-parallel: 1`, and top-level Docker jobs remain serialized.
 - [ ] The endpoint choice and preflight contain exactly the approved dev, stage, and production URLs.
 - [ ] `IR_API_KEY` is referenced only through GitHub secrets.
 - [ ] All third-party action references are 40-character SHAs.
@@ -683,7 +698,7 @@ After push:
 
 - [ ] GitHub still recognizes the workflow by name.
 - [ ] The complete run succeeds.
-- [ ] Number of successful jobs equals preflight + variations + summary.
+- [ ] Number of successful jobs equals preflight + mirror preparation + mirror consumer check + variations + summary.
 - [ ] Every variation has successful `Start InvisiRisk BAF` and `Post Start InvisiRisk BAF` steps.
 - [ ] Logs contain one `End signal sent successfully (HTTP 200)` per variation.
 - [ ] Logs contain no `PSE setup failed` or finalization fatal pattern.
@@ -700,7 +715,8 @@ After push:
 | Composer refuses vulnerable Guzzle | Composer security blocking | Keep test-only `--no-security-blocking`; never use in production |
 | `missing go.sum entry` | Manifest changed without checksum update | Regenerate/verify `go.sum` |
 | `PSE_PROXY_IP: unbound variable` | PSE partially failed but action continued | Read earlier PSE logs; keep readiness guard |
-| Bootstrap HTTP 502 or PSE readiness timeout | Stage overload or stage service issue | Confirm max concurrency is 2; retry only after checking service health |
+| Public ECR `429 Too Many Requests` / `Data limit exceeded` | Each isolated Docker job is pulling the BAF frontend anonymously | Preserve `prepare-baf-frontend`, the digest-verified GHCR mirror, GHCR login steps, and serialized Docker chain |
+| Bootstrap HTTP 502 or PSE readiness timeout | Selected IR environment overload or service issue | Confirm native concurrency is at most 2 and Docker concurrency is 1; retry only after checking service health |
 | Stage policy fetch timeout or `/end` HTTP 000 | Stage host may be routed through PSE | Preserve stage host in both runtime NO_PROXY forms |
 | GitHub says duplicate `no_proxy` | Case-insensitive environment keys | Define only uppercase globally; write lowercase at runtime |
 | Python Docker import error | Historical package incompatible at runtime | Inspect installed metadata; do not execute vulnerable library code |
@@ -717,10 +733,10 @@ These are non-negotiable unless the repository owner explicitly changes the test
 2. **Approved endpoints only.** `IR_API_URL` must be one of the exact dev, stage, or production choices enforced by preflight.
 3. **Secret only.** Never hardcode, echo, artifact, or document the API key.
 4. **No mutable action references.** Pin exact SHAs.
-5. **Pinned BAF frontend digest.**
+5. **Pinned source BAF frontend digest and digest-verified authenticated GHCR mirror.**
 6. **Minimal GitHub permissions.**
 7. **No automatic untrusted pull-request execution with secrets.**
-8. **Maximum two concurrent PSE sessions.**
+8. **Maximum two concurrent native PSE sessions and one Docker PSE/frontend job at a time.**
 9. **Readiness validation after every PSE setup.**
 10. **PSE's automatic post finalization remains enabled.**
 11. **No exploit code.** Vulnerable versions are passive dependency fixtures.

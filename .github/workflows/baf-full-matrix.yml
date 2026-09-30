@@ -174,6 +174,32 @@ jobs:
             sleep "${delay}"
           done
 
+  # Verify the package with the same read-only permission inherited by all
+  # Docker jobs. This catches package ownership/visibility problems before the
+  # expensive Docker phase starts.
+  verify-baf-frontend:
+    name: Verify BAF frontend mirror consumer access
+    needs: [preflight, prepare-baf-frontend]
+    if: needs.preflight.outputs.run_matrix == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - name: Authenticate Docker to GHCR with read-only package access
+        shell: bash
+        env:
+          GHCR_TOKEN: ${{ github.token }}
+        run: printf '%s' "${GHCR_TOKEN}" | docker login ghcr.io --username "${GITHUB_ACTOR}" --password-stdin
+
+      - name: Verify mirrored index digest
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker buildx imagetools inspect "${BAF_FRONTEND}" |
+            grep -F "Digest:    ${BAF_FRONTEND_DIGEST}"
+
   # ---------------------------------------------------------------------------
   # Native package managers - one isolated matrix entry equals one GitHub job.
   # Toolchain setup happens before PSE so only application dependency traffic is
@@ -585,7 +611,7 @@ jobs:
   # ---------------------------------------------------------------------------
   docker-ecosystems:
     name: ${{ matrix.id }}
-    needs: [preflight, prepare-baf-frontend, native-arm64, native-fedora]
+    needs: [preflight, verify-baf-frontend, native-arm64, native-fedora]
     if: ${{ always() && needs.preflight.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 35
@@ -1356,6 +1382,7 @@ jobs:
     needs:
       - preflight
       - prepare-baf-frontend
+      - verify-baf-frontend
       - native
       - native-arm64
       - native-host-platforms
