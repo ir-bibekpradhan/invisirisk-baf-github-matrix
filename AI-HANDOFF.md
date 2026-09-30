@@ -30,9 +30,9 @@
 | Last verified PSE automatic post/finalization | 39/39 successful |
 | Last verified IR end signals | 39/39 returned HTTP 200 |
 | Fatal PSE patterns in final run | 0 |
-| GHCR mirror seed validation | Branch run `36676836638`: copied all 4 platform manifests and verified source index digest; run then canceled because the repository token returned 401 for stage |
+| GHCR mirror validation | Run `36676836638` seeded all 4 platform manifests; run `36678410293` reused the mirror and independently resolved the exact digest with package-read permission; both full runs were canceled because the repository token returned 401 for deliberately selected stage |
 
-The frontend mirror change addresses repeated scheduled-run failures from Public ECR's anonymous `429 Too Many Requests - Data limit exceeded` response. The mirror preparation itself is cloud-verified. A full workload validation must use an `IR_API_KEY` valid for the selected endpoint; the current repository secret was observed working for production schedules but returning 401 when the branch test deliberately selected stage.
+The frontend mirror change addresses repeated scheduled-run failures from Public ECR's anonymous `429 Too Many Requests - Data limit exceeded` response. The mirror seed, persistent reuse, digest preservation, and read-only consumer access are cloud-verified. A full workload validation must use an `IR_API_KEY` valid for the selected endpoint; the current repository secret was observed working for production schedules but returning 401 when branch tests deliberately selected stage.
 
 The 2026-09-28 expansion adds Windows AMD64, Windows ARM64, macOS ARM64,
 macOS Intel AMD64, and native Ubuntu ARM64 Docker canaries. It also records and
