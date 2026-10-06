@@ -2,9 +2,8 @@ name: InvisiRisk BAF - Full GitHub Matrix
 
 on:
   schedule:
-    # Runs the lightweight schedule gate daily at 1:00 AM NPT. The full matrix
-    # is released by the preflight job only once every five calendar days.
-    - cron: "15 19 * * *"
+    # Run the complete supported matrix daily at 1:00 PM NPT (07:15 UTC).
+    - cron: "15 7 * * *"
   workflow_dispatch:
     inputs:
       ir_api_url:
@@ -46,6 +45,23 @@ env:
   DOCKER_BUILDKIT: "1"
   # PSE must never proxy IR control-plane traffic.
   NO_PROXY: app.dev.invisirisk.com,app.stage.invisirisk.com,app.invisirisk.com,localhost,127.0.0.1
+  # Bound registry retries so transient transport failures recover without
+  # creating unbounded or blanket-retry behavior that hides real regressions.
+  NPM_CONFIG_FETCH_RETRIES: "5"
+  NPM_CONFIG_FETCH_RETRY_MINTIMEOUT: "20000"
+  NPM_CONFIG_FETCH_RETRY_MAXTIMEOUT: "120000"
+  NPM_CONFIG_MAXSOCKETS: "2"
+  BUNDLE_JOBS: "1"
+  BUNDLE_RETRY: "3"
+  PIP_DEFAULT_TIMEOUT: "60"
+  PIP_RETRIES: "5"
+  CARGO_NET_RETRY: "5"
+  NUGET_ENHANCED_MAX_NETWORK_TRY_COUNT: "6"
+  NUGET_ENHANCED_NETWORK_RETRY_DELAY_MILLISECONDS: "1000"
+  # Composer's concurrent downloads trigger a confirmed PSE composer-handler
+  # map-write race. Keep supported Composer coverage blocking, but serialize it.
+  COMPOSER_MAX_PARALLEL_HTTP: "1"
+  COMPOSER_MAX_PARALLEL_PROCESSES: "1"
 
 jobs:
   preflight:
@@ -55,30 +71,13 @@ jobs:
     outputs:
       run_matrix: ${{ steps.schedule_gate.outputs.run_matrix }}
     steps:
-      - name: Determine whether the five-day matrix is due
+      - name: Enable the full matrix for every invocation
         id: schedule_gate
         shell: bash
         run: |
           set -euo pipefail
-          run_matrix=true
-          reason="manual workflow dispatch"
-
-          if [[ "${GITHUB_EVENT_NAME}" == "schedule" ]]; then
-            anchor_seconds=$(date -u -d "2026-09-28" +%s)
-            npt_date=$(TZ=Asia/Kathmandu date +%F)
-            current_seconds=$(date -u -d "${npt_date}" +%s)
-            elapsed_days=$(( (current_seconds - anchor_seconds) / 86400 ))
-
-            if (( elapsed_days >= 0 && elapsed_days % 5 == 0 )); then
-              reason="scheduled five-day BAF matrix run for ${npt_date}"
-            else
-              run_matrix=false
-              reason="not due on ${npt_date}; next full run remains on the five-day cycle"
-            fi
-          fi
-
-          echo "run_matrix=${run_matrix}" >> "${GITHUB_OUTPUT}"
-          echo "BAF matrix: ${run_matrix} (${reason})"
+          echo "run_matrix=true" >> "${GITHUB_OUTPUT}"
+          echo "Full BAF matrix enabled for ${GITHUB_EVENT_NAME}."
 
       - name: Reject unsafe configuration
         shell: bash
@@ -215,7 +214,8 @@ jobs:
     timeout-minutes: 25
     strategy:
       fail-fast: false
-      max-parallel: 2
+      # Serialize dependency-heavy jobs to reduce registry request bursts.
+      max-parallel: 1
       matrix:
         include:
           - id: native-npm-ubuntu-amd64
@@ -265,11 +265,11 @@ jobs:
           - id: native-bundler-ubuntu-amd64
             runtime: ruby
             path: fixtures/bundler
-            command: bundle install --jobs 4 --retry 3 && bundle list
+            command: bundle install --jobs 1 --retry 3 && bundle list
           - id: native-maven-ubuntu-amd64
             runtime: maven
             path: fixtures/maven
-            command: mvn -B -ntp dependency:go-offline && mvn -B -ntp package
+            command: mvn -B -ntp -Dmaven.wagon.http.retryHandler.count=5 dependency:go-offline && mvn -B -ntp -Dmaven.wagon.http.retryHandler.count=5 package
           - id: native-gradle-ubuntu-amd64
             runtime: gradle
             path: fixtures/gradle
