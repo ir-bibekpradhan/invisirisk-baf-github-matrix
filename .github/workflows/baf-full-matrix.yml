@@ -1,9 +1,7 @@
 name: InvisiRisk BAF - Full GitHub Matrix
 
 on:
-  schedule:
-    # Run the complete supported matrix daily at 1:00 PM NPT (07:15 UTC).
-    - cron: "15 7 * * *"
+
   workflow_dispatch:
     inputs:
       ir_api_url:
@@ -34,7 +32,7 @@ concurrency:
 env:
   # Scheduled runs always use production. Manual runs default to production;
   # another environment is used only when explicitly selected. Rotate the
-  # IR_API_KEY value once in GitHub Actions Secrets; never place it in this file.
+  # IR_TOKENN value once in GitHub Actions Secrets; never place it in this file.
   IR_API_URL: ${{ github.event_name == 'workflow_dispatch' && inputs.ir_api_url || 'https://app.invisirisk.com' }}
   # Pull the pinned frontend from Public ECR only once, mirror it to the
   # repository's authenticated GHCR package, then use that mirror in every
@@ -82,7 +80,7 @@ jobs:
       - name: Reject unsafe configuration
         shell: bash
         env:
-          IR_API_KEY: ${{ secrets.IR_API_KEY }}
+          IR_TOKENN: ${{ secrets.IR_TOKENN }}
         run: |
           set -euo pipefail
           case "${IR_API_URL}" in
@@ -93,8 +91,8 @@ jobs:
               exit 1
               ;;
           esac
-          if [[ -z "${IR_API_KEY}" ]]; then
-            echo "::error::Configure IR_API_KEY under Settings > Secrets and variables > Actions."
+          if [[ -z "${IR_TOKENN}" ]]; then
+            echo "::error::Configure IR_TOKENN under Settings > Secrets and variables > Actions."
             exit 1
           fi
           echo "IR endpoint and secret presence validated."
@@ -400,7 +398,7 @@ jobs:
         uses: invisirisk/pse-action@1b65605f8d71a0c840878bc90ba262fe7bf7ed2b # latest resolved 2026-09-15
         with:
           api_url: ${{ env.IR_API_URL }}
-          app_token: ${{ secrets.IR_API_KEY }}
+          app_token: ${{ secrets.IR_TOKENN }}
           job_identifier: ${{ matrix.id }}
           job_label: ${{ matrix.id }}
           workdir: ${{ github.workspace }}/${{ matrix.path }}
@@ -453,7 +451,7 @@ jobs:
         uses: invisirisk/pse-action@1b65605f8d71a0c840878bc90ba262fe7bf7ed2b
         with:
           api_url: ${{ env.IR_API_URL }}
-          app_token: ${{ secrets.IR_API_KEY }}
+          app_token: ${{ secrets.IR_TOKENN }}
           job_identifier: native-npm-ubuntu-arm64
           job_label: native-npm-ubuntu-arm64
           workdir: ${{ github.workspace }}/fixtures/npm
@@ -506,7 +504,7 @@ jobs:
         uses: invisirisk/pse-action@1b65605f8d71a0c840878bc90ba262fe7bf7ed2b
         with:
           api_url: ${{ env.IR_API_URL }}
-          app_token: ${{ secrets.IR_API_KEY }}
+          app_token: ${{ secrets.IR_TOKENN }}
           job_identifier: native-npm-fedora-amd64
           job_label: native-npm-fedora-amd64
           workdir: ${{ github.workspace }}/fixtures/npm
@@ -586,7 +584,7 @@ jobs:
         uses: invisirisk/pse-action@1b65605f8d71a0c840878bc90ba262fe7bf7ed2b
         with:
           api_url: ${{ env.IR_API_URL }}
-          app_token: ${{ secrets.IR_API_KEY }}
+          app_token: ${{ secrets.IR_TOKENN }}
           job_identifier: ${{ matrix.id }}
           job_label: ${{ matrix.id }}
           workdir: ${{ github.workspace }}
@@ -668,7 +666,7 @@ jobs:
         uses: invisirisk/pse-action@1b65605f8d71a0c840878bc90ba262fe7bf7ed2b
         with:
           api_url: ${{ env.IR_API_URL }}
-          app_token: ${{ secrets.IR_API_KEY }}
+          app_token: ${{ secrets.IR_TOKENN }}
           job_identifier: docker-node-native-ubuntu-arm64
           job_label: docker-node-native-ubuntu-arm64
           workdir: ${{ github.workspace }}
@@ -733,7 +731,7 @@ jobs:
         uses: invisirisk/pse-action@1b65605f8d71a0c840878bc90ba262fe7bf7ed2b
         with:
           api_url: ${{ env.IR_API_URL }}
-          app_token: ${{ secrets.IR_API_KEY }}
+          app_token: ${{ secrets.IR_TOKENN }}
           job_identifier: docker-build-push-action-node-amd64
           job_label: docker-build-push-action-node-amd64
           workdir: ${{ github.workspace }}
@@ -805,7 +803,7 @@ jobs:
         uses: invisirisk/pse-action@1b65605f8d71a0c840878bc90ba262fe7bf7ed2b
         with:
           api_url: ${{ env.IR_API_URL }}
-          app_token: ${{ secrets.IR_API_KEY }}
+          app_token: ${{ secrets.IR_TOKENN }}
           job_identifier: docker-buildkit-cache-cold-warm-amd64
           job_label: docker-buildkit-cache-cold-warm-amd64
           workdir: ${{ github.workspace }}
@@ -884,7 +882,7 @@ jobs:
         uses: invisirisk/pse-action@1b65605f8d71a0c840878bc90ba262fe7bf7ed2b
         with:
           api_url: ${{ env.IR_API_URL }}
-          app_token: ${{ secrets.IR_API_KEY }}
+          app_token: ${{ secrets.IR_TOKENN }}
           job_identifier: docker-custom-action-npm-amd64
           job_label: docker-custom-action-npm-amd64
           workdir: ${{ github.workspace }}/.github/actions/baf-docker-smoke
@@ -962,7 +960,7 @@ jobs:
         uses: invisirisk/pse-action@1b65605f8d71a0c840878bc90ba262fe7bf7ed2b
         with:
           api_url: ${{ env.IR_API_URL }}
-          app_token: ${{ secrets.IR_API_KEY }}
+          app_token: ${{ secrets.IR_TOKENN }}
           job_identifier: docker-compose-node-python-amd64
           job_label: docker-compose-node-python-amd64
           workdir: ${{ github.workspace }}
@@ -1032,7 +1030,7 @@ jobs:
         uses: invisirisk/pse-action@1b65605f8d71a0c840878bc90ba262fe7bf7ed2b
         with:
           api_url: ${{ env.IR_API_URL }}
-          app_token: ${{ secrets.IR_API_KEY }}
+          app_token: ${{ secrets.IR_TOKENN }}
           job_identifier: docker-node-multiarch-amd64-arm64
           job_label: docker-node-multiarch-amd64-arm64
           workdir: ${{ github.workspace }}
@@ -1114,7 +1112,7 @@ jobs:
         uses: invisirisk/pse-action@1b65605f8d71a0c840878bc90ba262fe7bf7ed2b
         with:
           api_url: ${{ env.IR_API_URL }}
-          app_token: ${{ secrets.IR_API_KEY }}
+          app_token: ${{ secrets.IR_TOKENN }}
           job_identifier: docker-build-args-environment-amd64
           job_label: docker-build-args-environment-amd64
           workdir: ${{ github.workspace }}
@@ -1180,7 +1178,7 @@ jobs:
         uses: invisirisk/pse-action@1b65605f8d71a0c840878bc90ba262fe7bf7ed2b
         with:
           api_url: ${{ env.IR_API_URL }}
-          app_token: ${{ secrets.IR_API_KEY }}
+          app_token: ${{ secrets.IR_TOKENN }}
           job_identifier: docker-image-artifact-roundtrip-amd64
           job_label: docker-image-artifact-roundtrip-amd64
           workdir: ${{ github.workspace }}
@@ -1261,7 +1259,7 @@ jobs:
         uses: invisirisk/pse-action@1b65605f8d71a0c840878bc90ba262fe7bf7ed2b
         with:
           api_url: ${{ env.IR_API_URL }}
-          app_token: ${{ secrets.IR_API_KEY }}
+          app_token: ${{ secrets.IR_TOKENN }}
           job_identifier: ${{ matrix.id }}
           job_label: ${{ matrix.id }}
           workdir: ${{ github.workspace }}
