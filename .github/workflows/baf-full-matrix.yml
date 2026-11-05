@@ -66,7 +66,7 @@ env:
 jobs:
   preflight:
     name: Validate centralized IR configuration
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     timeout-minutes: 5
     outputs:
       run_matrix: ${{ steps.schedule_gate.outputs.run_matrix }}
@@ -109,7 +109,7 @@ jobs:
     name: Prepare authenticated BAF frontend mirror
     needs: preflight
     if: needs.preflight.outputs.run_matrix == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     timeout-minutes: 20
     permissions:
       contents: read
@@ -181,7 +181,7 @@ jobs:
     name: Verify BAF frontend mirror consumer access
     needs: [preflight, prepare-baf-frontend]
     if: needs.preflight.outputs.run_matrix == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     timeout-minutes: 5
     permissions:
       contents: read
@@ -210,7 +210,7 @@ jobs:
     name: ${{ matrix.id }}
     needs: preflight
     if: needs.preflight.outputs.run_matrix == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     timeout-minutes: 25
     strategy:
       fail-fast: false
@@ -490,7 +490,7 @@ jobs:
     name: native-npm-fedora-amd64
     needs: [preflight, native-arm64]
     if: ${{ always() && needs.preflight.result == 'success' }}
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     container: fedora:41
     timeout-minutes: 25
     steps:
@@ -542,7 +542,7 @@ jobs:
     name: ${{ matrix.id }}
     needs: [preflight, verify-baf-frontend, native-arm64, native-fedora]
     if: ${{ always() && needs.preflight.result == 'success' }}
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     timeout-minutes: 35
     strategy:
       fail-fast: false
@@ -713,7 +713,7 @@ jobs:
     name: docker-build-push-action-node-amd64
     needs: [preflight, docker-native-arm64]
     if: ${{ always() && needs.preflight.result == 'success' }}
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     timeout-minutes: 35
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -785,7 +785,7 @@ jobs:
     name: docker-buildkit-cache-cold-warm-amd64
     needs: [preflight, docker-buildx-action]
     if: ${{ always() && needs.preflight.result == 'success' }}
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -865,7 +865,7 @@ jobs:
     name: docker-custom-action-npm-amd64
     needs: [preflight, docker-cache]
     if: ${{ always() && needs.preflight.result == 'success' }}
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -943,7 +943,7 @@ jobs:
     name: docker-compose-node-python-amd64
     needs: [preflight, docker-custom-action]
     if: ${{ always() && needs.preflight.result == 'success' }}
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -1011,7 +1011,7 @@ jobs:
     name: docker-node-multiarch-amd64-arm64
     needs: [preflight, docker-compose]
     if: ${{ always() && needs.preflight.result == 'success' }}
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -1095,7 +1095,7 @@ jobs:
     name: docker-build-args-environment-amd64
     needs: [preflight, docker-multiarch]
     if: ${{ always() && needs.preflight.result == 'success' }}
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     timeout-minutes: 35
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -1161,7 +1161,7 @@ jobs:
     name: docker-image-artifact-roundtrip-amd64
     needs: [preflight, docker-build-args]
     if: ${{ always() && needs.preflight.result == 'success' }}
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     timeout-minutes: 35
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -1229,7 +1229,7 @@ jobs:
     name: ${{ matrix.id }}
     needs: [preflight, docker-image-artifact]
     if: ${{ always() && needs.preflight.result == 'success' }}
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     timeout-minutes: 35
     strategy:
       fail-fast: false
@@ -1325,7 +1325,7 @@ jobs:
       - docker-build-args
       - docker-image-artifact
       - docker-os
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     timeout-minutes: 5
     steps:
       - name: Publish summary
